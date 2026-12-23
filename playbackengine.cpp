@@ -124,7 +124,7 @@ PlaybackEngine::PlaybackEngine(QObject *parent) : QObject(parent), m_controls(th
 
 PlaybackEngine::~PlaybackEngine()
 {
-    // Destroy the device, PCM files, decoder processes and timers on their
+    // Destroy the device, PCM buffers, decoder sessions and timers on their
     // owning thread before stopping its event loop.
     m_audioThread.quit();
     m_audioThread.wait();

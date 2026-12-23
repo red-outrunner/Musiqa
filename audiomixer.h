@@ -2,22 +2,26 @@
 
 #include <QAudioDecoder>
 #include <QAudioFormat>
-#include <QTemporaryFile>
+#include <QTimer>
 #include <QVariantMap>
 #include <QUrl>
-#include <QProcess>
 #include <QFutureWatcher>
 #include <memory>
 
-// Only the current and upcoming songs are decoded. PCM lives in temporary
-// files so long tracks and a 70-second overlap don't grow the process heap.
+// Frame numbers are absolute within the song, even after a seek or ring wrap.
 class PcmTrack : public QObject
 {
     Q_OBJECT
 public:
     PcmTrack(const QUrl &url, const QAudioFormat &format);
     ~PcmTrack() override;
-    void decode();
+    void decode(qint64 frame = 0);
+    void seekTo(qint64 frame);
+    void cancelDecode();
+    bool streaming() const { return m_capacity > 0; }
+    bool hasDuration() const { return complete || m_estimatedFrames > 0; }
+    qint64 firstFrame() const { return m_first; }
+    bool contains(qint64 frame) const { return frame >= m_first && frame < m_frames; }
     void setInfo(const QVariantMap &info);
     void loadReplayGain(const QString &mode);
     QVariantMap replayGainInfo;
@@ -32,11 +36,17 @@ public:
 signals:
     void ready();
 private:
-    QTemporaryFile m_pcm;
+    struct Pipe;
+    void startDecoder();
+    void requestThrough(qint64 position);
+    void readQtBuffer();
+    void receive(const QByteArray &data, bool finished, const QString &failure);
+    std::shared_ptr<Pipe> m_pipe;
     std::unique_ptr<QAudioDecoder> m_decoder;
-    std::unique_ptr<QProcess> m_process;
-    QByteArray m_decodeTail;
-    QByteArray m_decodeError;
+    QTimer m_start;
+    QByteArray m_pcm;
+    qint64 m_first = 0, m_origin = 0, m_capacity = 0, m_target = 0;
+    qint64 m_discard = 0;
     qint64 m_frames = 0;
     qint64 m_estimatedFrames = 0;
     QString m_gainMode;

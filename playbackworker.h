@@ -82,7 +82,8 @@ signals:
 private:
     friend class AudioFeatureTests;
     struct ScheduledEvent { qint64 frame; MixerEvent event; };
-    std::shared_ptr<PcmTrack> track(const QUrl &url);
+    std::shared_ptr<PcmTrack> track(const QUrl &url, bool upcoming = false);
+    void prepareDecoder();
     void load(const QUrl &url, bool force);
     void loaded(const std::shared_ptr<PcmTrack> &track);
     void pump();

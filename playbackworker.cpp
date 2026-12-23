@@ -154,7 +154,7 @@ void PlaybackWorker::rebuildOutputForDevice(const QAudioDevice &device)
             m_mixer.setCurrent(replacement, m_entryId, m_position * m_format.sampleRate() / 1000, m_displayToken);
         }
         if (next.track) {
-            auto upcoming = track(next.track->url);
+            auto upcoming = track(next.track->url, true);
             upcoming->setInfo({{"duration", next.track->durationFrames() * 1000 / oldRate}});
             m_mixer.setNext(upcoming, next.entryId);
         }
@@ -184,7 +184,11 @@ void PlaybackWorker::setReplayGainMode(const QString &mode)
 {
     if ((mode != "off" && mode != "track" && mode != "album") || mode == m_replayGainMode) return;
     m_replayGainMode = mode; configureMixer();
-    if (mode != "off") for (const auto &weak : m_buffers) if (auto buffer = weak.lock()) buffer->loadReplayGain(m_replayGainMode);
+    if (mode != "off") {
+        for (const auto &weak : m_buffers) if (auto buffer = weak.lock()) buffer->loadReplayGain(mode);
+        const auto &next = m_mixer.next().track;
+        if (next && next->streaming()) next->loadReplayGain(mode);
+    }
     emit optionsChanged();
 }
 void PlaybackWorker::setGaplessEnabled(bool value) { if (m_gapless == value) return; m_gapless = value; configureMixer(); emit optionsChanged(); }
@@ -195,25 +199,53 @@ void PlaybackWorker::setEntryId(const QString &id) { if (id == m_entryId) return
 void PlaybackWorker::setState(QMediaPlayer::PlaybackState state) { if (state == m_state) return; m_state = state; emit playbackStateChanged(); }
 void PlaybackWorker::setStatus(QMediaPlayer::MediaStatus status) { if (status == m_status) return; m_status = status; emit mediaStatusChanged(); }
 
-std::shared_ptr<PcmTrack> PlaybackWorker::track(const QUrl &url)
+std::shared_ptr<PcmTrack> PlaybackWorker::track(const QUrl &url, bool upcoming)
 {
-    if (auto existing = m_buffers.value(url.toString()).lock()) return existing;
+    // A repeat or a duplicate queue entry needs its own window at frame zero.
+    if (!upcoming) {
+        const auto &next = m_mixer.next().track;
+        if (next && next->url == url && next->streaming() && next->error.isEmpty()) {
+            m_buffers.insert(url.toString(), next);
+            return next;
+        }
+        auto existing = m_buffers.value(url.toString()).lock();
+        if (existing && !existing->streaming()) return existing;
+    }
     auto buffer = std::make_shared<PcmTrack>(url, m_format);
-    if (m_replayGainMode != "off") buffer->loadReplayGain(m_replayGainMode);
-    m_buffers.insert(url.toString(), buffer);
     const std::weak_ptr<PcmTrack> weak = buffer;
     connect(buffer.get(), &PcmTrack::ready, this, [this, weak] {
         if (auto data = weak.lock()) loaded(data);
-        // Decoder callbacks must return before a transition releases their buffer.
         QTimer::singleShot(0, this, &PlaybackWorker::pump);
     });
-    buffer->decode();
+    if (!upcoming) {
+        m_buffers.insert(url.toString(), buffer);
+        if (m_replayGainMode != "off") buffer->loadReplayGain(m_replayGainMode);
+        buffer->decode();
+    }
     return buffer;
+}
+
+void PlaybackWorker::prepareDecoder()
+{
+    const auto &current = m_mixer.current();
+    const auto &next = m_mixer.next().track;
+    if (!current.track || !next || next->streaming() || next->complete || m_sleepAfterTrack) return;
+
+    const auto rate = m_format.sampleRate();
+    const auto remaining = current.track->durationFrames() - current.frame;
+    const bool nearEnd = current.track->hasDuration() &&
+        remaining <= (8 + m_mixer.crossfadeSeconds) * rate;
+    // Manual skip fades need a short head buffer even far from the end.
+    const bool skipFade = m_crossfadeOnSkip && m_mixer.crossfadeSeconds > 0 && current.frame >= rate / 4;
+    if (!(nearEnd && (m_gapless || m_mixer.crossfadeSeconds > 0)) && !skipFade) return;
+
+    if (m_replayGainMode != "off") next->loadReplayGain(m_replayGainMode);
+    next->decode();
 }
 
 void PlaybackWorker::loaded(const std::shared_ptr<PcmTrack> &buffer)
 {
-    if (buffer->url != m_source) return;
+    if (buffer->url != m_source || buffer != m_buffers.value(m_source.toString()).lock()) return;
     if (!buffer->error.isEmpty()) {
         if (m_status == QMediaPlayer::InvalidMedia) return;
         m_pump.stop(); sendListening(false, true); m_liveVoices.clear(); resetOutput();
@@ -259,12 +291,13 @@ bool PlaybackWorker::crossfadeToEntry(const QString &id, const QUrl &url, const 
         || m_state != QMediaPlayer::PlayingState || id.isEmpty() || url.isEmpty()) return false;
     deliverEvents();
     auto active = m_buffers.value(m_source.toString()).lock();
-    auto incoming = m_buffers.value(url.toString()).lock();
+    auto incoming = m_mixer.next().track;
+    if (!incoming || incoming->url != url) incoming = m_buffers.value(url.toString()).lock();
     const auto frame = m_position * m_format.sampleRate() / 1000;
     // Next is normally prebuffered. If it isn't ready, let the caller perform
     // the normal immediate skip rather than delaying the user's command.
     if (!active || !incoming || !active->error.isEmpty() || !incoming->error.isEmpty()
-        || active->frames() <= frame || incoming->frames() <= 1) return false;
+        || !active->contains(frame) || !incoming->contains(0) || incoming->frames() <= 1 || active == incoming) return false;
     incoming->setInfo(info);
     QString token;
     const auto displayed = m_liveVoices.constFind(m_displayToken);
@@ -281,6 +314,7 @@ bool PlaybackWorker::crossfadeToEntry(const QString &id, const QUrl &url, const 
     // sink. Retain the listening token so the outgoing song isn't counted twice.
     resetOutput();
     m_mixer = std::move(mixer);
+    m_buffers.insert(url.toString(), incoming);
     for (auto it = m_liveVoices.begin(); it != m_liveVoices.end();) {
         if (it.key() != token) {
             emit listeningProgress(it->token, it->url, it->position * 1000 / m_format.sampleRate(), it->duration * 1000 / m_format.sampleRate(), false, true, m_clock.elapsed());
@@ -298,7 +332,10 @@ void PlaybackWorker::prepareNext(const QString &id, const QUrl &url, const QVari
 {
     if (url.isEmpty() || id.isEmpty() || m_sleepAfterTrack) { m_mixer.setNext({}, {}); return; }
     if (m_mixer.next().entryId == id && m_mixer.next().track && m_mixer.next().track->url == url) { m_mixer.next().track->setInfo(info); return; }
-    auto buffer = track(url); buffer->setInfo(info); m_mixer.setNext(buffer, id);
+    auto buffer = track(url, true);
+    buffer->setInfo(info);
+    m_mixer.setNext(buffer, id);
+    if (m_state == QMediaPlayer::PlayingState) prepareDecoder();
 }
 
 void PlaybackWorker::updateTrackInfo(const QUrl &url, const QVariantMap &info)
@@ -313,6 +350,7 @@ void PlaybackWorker::play()
         auto data = m_mixer.current().track; m_mixer.setCurrent(data, m_entryId); m_position = 0; resetOutput();
         setStatus(QMediaPlayer::LoadedMedia); emit positionChanged();
     }
+    m_mixer.current().track->seekTo(m_mixer.current().frame);
     setState(QMediaPlayer::PlayingState);
     if (m_sink) { m_audioOrigin += qMax<qint64>(0, m_clock.elapsed() - m_pausedAt); m_sink->resume(); }
     sendListening(true); m_pump.start(); pump();
@@ -333,7 +371,9 @@ void PlaybackWorker::stop()
     sendListening(false, true); m_liveVoices.clear(); m_displayToken.clear();
     m_pump.stop(); resetOutput();
     auto data = m_buffers.value(m_source.toString()).lock();
+    m_mixer.clear();
     m_mixer.setCurrent(data, m_entryId); m_position = 0;
+    if (data) data->cancelDecode();
     setState(QMediaPlayer::StoppedState);
     if (data) setStatus(QMediaPlayer::LoadedMedia);
     emit positionChanged(); emit transitionChanged();
@@ -391,6 +431,7 @@ void PlaybackWorker::deliverEvents()
         if (event.kind == MixerEvent::Started) {
             const bool changed = event.entryId != m_entryId || event.url != m_source;
             m_liveVoices.insert(event.token, event); m_displayToken = event.token;
+            m_buffers.insert(event.url.toString(), event.track);
             m_source = event.url; m_entryId = event.entryId; m_position = position; m_duration = duration;
             if (changed) { emit trackAdvanced(event.entryId, event.url); emit sourceChanged(); emit entryIdChanged(); }
             setStatus(QMediaPlayer::LoadedMedia); emit durationChanged(); emit positionChanged(); emit seekableChanged(); emit transitionChanged();
@@ -416,8 +457,10 @@ void PlaybackWorker::pump()
     if (m_state != QMediaPlayer::PlayingState) return;
     deliverEvents();
     if (m_state != QMediaPlayer::PlayingState) return;
+    prepareDecoder();
     if (!m_sink) {
-        if (m_mixer.current().track && m_mixer.current().track->frames() <= m_mixer.current().frame) return;
+        const auto &current = m_mixer.current();
+        if (!current.track || (!current.track->complete && !current.track->contains(current.frame))) return;
         const auto device = m_device;
         if (device.isNull()) { setState(QMediaPlayer::StoppedState); emit errorOccurred(QMediaPlayer::ResourceError, tr("No audio output device is available.")); return; }
         m_sink = std::make_unique<QAudioSink>(device, m_deviceFormat);

@@ -83,6 +83,8 @@ private slots:
         QVERIFY(!DesktopEnvironment::canResume(true, true, song, song, "entry", "other", "headphones", "headphones"));
         DisplaySettings preferences(m_settings.filePath("wake.ini")); PlaybackEngine player; QObject window;
         DesktopEnvironment environment(&window, &preferences, &player);
+        // Construction reads the host's power source, which may already be battery.
+        preferences.setOnBattery(false);
         environment.powerPropertiesChanged("other.service", {{"OnBattery", true}}, {}); QVERIFY(!preferences.onBattery());
         environment.powerPropertiesChanged("org.freedesktop.UPower", {{"OnBattery", true}}, {}); QVERIFY(preferences.onBattery());
         environment.prepareForSleep(true); QVERIFY(environment.sleeping()); environment.prepareForSleep(true);

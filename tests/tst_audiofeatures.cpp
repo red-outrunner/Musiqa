@@ -15,6 +15,7 @@
 #include "replaygain.h"
 #include "taglibpath.h"
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace {
@@ -92,6 +93,120 @@ private slots:
         for (int i = 0; i < 20; ++i) emit worker.positionChanged();
         QCOMPARE(updates.size(), 20);
     }
+    void rollingBufferBoundsSeekAndCancellation()
+    {
+        constexpr int rate = 48000;
+        const auto path = m_settings.filePath("rolling.wav");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QDataStream wav(&file);
+        wav.setByteOrder(QDataStream::LittleEndian);
+        const quint32 bytes = 90 * rate * 2;
+        wav.writeRawData("RIFF", 4); wav << quint32(36 + bytes);
+        wav.writeRawData("WAVEfmt ", 8);
+        wav << quint32(16) << quint16(1) << quint16(1) << quint32(rate) << quint32(rate * 2) << quint16(2) << quint16(16);
+        wav.writeRawData("data", 4); wav << bytes;
+        // Each second has a distinct amplitude, including across ring wraps.
+        for (int second = 0; second < 90; ++second) {
+            const QByteArray samples(rate * 2, char(second + 1));
+            QCOMPARE(file.write(samples), samples.size());
+        }
+        file.close();
+        QAudioFormat format;
+        format.setSampleRate(rate); format.setChannelCount(1); format.setSampleFormat(QAudioFormat::Float);
+        PcmTrack track(QUrl::fromLocalFile(path), format);
+        track.decode();
+        QTRY_VERIFY_WITH_TIMEOUT(track.frames() >= 2 * rate, 5000);
+        QTest::qWait(150);
+        QVERIFY(!track.complete);
+        QVERIFY(track.frames() < 3 * rate);
+        QCOMPARE(track.durationFrames(), 90 * rate);
+
+        auto checkSample = [&](int second) {
+            const auto sample = track.readFrames(second * rate, 1);
+            QCOMPARE(sample.size(), int(sizeof(float)));
+            float value;
+            std::memcpy(&value, sample.constData(), sizeof(value));
+            QVERIFY(std::abs(value - (second + 1) * 257.0 / 32768) < 0.0001);
+        };
+        for (int second = 0; second < 32; ++second) {
+            QTRY_VERIFY(track.contains((second + 1) * rate - 1));
+            checkSample(second);
+            QCOMPARE(track.readFrames(second * rate, rate).size(), rate * 4);
+            QVERIFY(track.frames() - track.firstFrame() <= 20 * rate);
+        }
+        QVERIFY(track.firstFrame() > 0);
+        QVERIFY(track.readFrames(0, 1).isEmpty());
+        // Trigger a refill that would evict the rewind point before playback.
+        const int rewindSecond = int(track.firstFrame() / rate) + 1;
+        QCOMPARE(track.readFrames(track.frames() - 1, 1).size(), 4);
+        track.seekTo(rewindSecond * rate);
+        QTRY_VERIFY_WITH_TIMEOUT(track.contains((rewindSecond + 1) * rate), 10000);
+        checkSample(rewindSecond);
+        track.seekTo(70 * rate);
+        track.seekTo(85 * rate);
+        track.seekTo(65 * rate);
+        // The Qt-only backend must read and discard the prefix on seeks.
+        QTRY_VERIFY_WITH_TIMEOUT(track.contains(65 * rate), 20000);
+        QCOMPARE(track.firstFrame(), 65 * rate);
+        checkSample(65);
+        track.seekTo(0);
+        QTRY_VERIFY(track.contains(0));
+        checkSample(0);
+        track.cancelDecode();
+        const auto end = track.frames();
+        QTest::qWait(100);
+        QCOMPARE(track.frames(), end);
+        QVERIFY2(track.error.isEmpty(), qPrintable(track.error));
+    }
+
+    void deferredPreloadAndRepeatHaveIndependentWindows()
+    {
+        PlaybackWorker worker;
+        const auto url = QUrl::fromLocalFile("/deferred.wav");
+        const auto rate = worker.m_format.sampleRate();
+        auto current = constantPcm(worker.m_format, url, 0.1f, rate);
+        current->complete = false;
+        current->setInfo({{"duration", 300000}});
+        worker.m_mixer.setCurrent(current, "one");
+        worker.prepareNext("one", url, {{"duration", 300000}});
+        auto next = worker.m_mixer.next().track;
+        QVERIFY(next && next != current);
+        worker.prepareDecoder();
+        QVERIFY(!next->streaming());
+        worker.m_mixer.seek(295 * rate);
+        worker.prepareDecoder();
+        QVERIFY(next->streaming());
+        worker.sleepAtEndOfTrack();
+        QVERIFY(!worker.m_mixer.next().track);
+    }
+
+    void crossfadeRefillsPastTheBufferedHead()
+    {
+        QAudioFormat format;
+        format.setSampleRate(1000); format.setChannelCount(2); format.setSampleFormat(QAudioFormat::Float);
+        auto first = constantPcm(format, QUrl::fromLocalFile("/long.wav"), 0.2f, 3000);
+        auto next = constantPcm(format, QUrl::fromLocalFile("/incoming.wav"), 0.3f, 1500);
+        first->complete = next->complete = false;
+        first->setInfo({{"duration", 5000}}); next->setInfo({{"duration", 9000}});
+        AudioMixer mixer(1000, 2);
+        mixer.crossfadeSeconds = 3;
+        mixer.setCurrent(first, "one");
+        mixer.setNext(next, "two");
+        const auto block = mixer.render(3500);
+        QCOMPARE(block.pcm.size(), 3000 * 8);
+        QVERIFY(block.waiting);
+        QCOMPARE(mixer.outgoing().track, first);
+        QCOMPARE(mixer.current().frame, 1000);
+        const std::vector<float> extra(5000, 0.3f);
+        QVERIFY(first->append(reinterpret_cast<const char *>(extra.data()), 2000 * 8));
+        QVERIFY(next->append(reinterpret_cast<const char *>(extra.data()), 2500 * 8));
+        first->complete = true;
+        QCOMPARE(mixer.render(2500).pcm.size(), 2500 * 8);
+        QVERIFY(!mixer.outgoing().track);
+        QCOMPARE(mixer.current().frame, 3500);
+    }
+
     void skipCrossfadeMixesImmediatelyAndFinishesBeforeTheOutgoingSongEnds()
     {
         QAudioFormat format; format.setSampleRate(1000); format.setChannelCount(2); format.setSampleFormat(QAudioFormat::Float);

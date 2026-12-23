@@ -1,27 +1,118 @@
 #include "audiomixer.h"
 #include "replaygain.h"
+#include "taglibpath.h"
+#include <audioproperties.h>
+#include <fileref.h>
 #include <QtConcurrentRun>
 
 #include <QAudioBuffer>
-#include <QDir>
-#include <QCoreApplication>
+#include <QMutex>
+#include <QWaitCondition>
+#include <QThreadPool>
+#include <QProcess>
 #include <QUuid>
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
+// The blocking pipe reader runs outside the audio and UI threads. Waiting here
+// leaves the OS pipe full, so FFmpeg sleeps instead of filling QProcess RAM.
+// The mutex protects both the byte budget and delivery to a live receiver.
+struct PcmTrack::Pipe {
+    QMutex mutex;
+    QWaitCondition demand;
+    PcmTrack *receiver = nullptr;
+    qint64 allowed = 0;
+
+    void run(const QString &program, const QStringList &args, int frameSize, const QString &probePath)
+    {
+        QProcess process;
+        process.setProgram(program);
+        process.setArguments(args);
+        QByteArray pending, diagnostics;
+        qint64 sent = 0, duration = 0;
+        auto deliver = [&](bool finished, const QString &failure) {
+            QMutexLocker lock(&mutex);
+            if (!receiver) return;
+            const auto size = pending.size() / frameSize * frameSize;
+            auto chunk = pending.left(size);
+            pending.remove(0, size);
+            sent += size;
+            QMetaObject::invokeMethod(receiver, [track = receiver, session = receiver->m_pipe, chunk, finished, failure, duration] {
+                if (track->m_pipe != session) return;
+                if (duration > 0 && !track->hasDuration()) track->setInfo({{"duration", duration}});
+                track->receive(chunk, finished, failure);
+            }, Qt::QueuedConnection);
+            duration = 0;
+        };
+        {
+            QMutexLocker lock(&mutex);
+            if (!receiver) return;
+        }
+        process.start(QIODevice::ReadOnly);
+        if (!process.waitForStarted(5000)) {
+            deliver(true, process.errorString());
+            return;
+        }
+        // Files opened directly can lack a library duration. Probe once off
+        // the audio thread so seeking and transition planning work before EOF.
+        if (!probePath.isEmpty()) {
+            const auto path = TagLibPath::encode(probePath);
+            TagLib::FileRef file(TagLibPath::data(path), true, TagLib::AudioProperties::Fast);
+            if (!file.isNull() && file.audioProperties())
+                duration = file.audioProperties()->lengthInMilliseconds();
+        }
+        for (;;) {
+            {
+                QMutexLocker lock(&mutex);
+                while (receiver && sent >= allowed) demand.wait(&mutex);
+                if (!receiver) break;
+            }
+            process.waitForReadyRead(50);
+            diagnostics = (diagnostics + process.readAllStandardError()).right(2000);
+            pending.append(process.readAllStandardOutput());
+            if (process.state() == QProcess::NotRunning) {
+                QString failure;
+                if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+                    failure = QString::fromUtf8(diagnostics).trimmed();
+                    if (failure.isEmpty()) failure = process.errorString();
+                }
+                deliver(true, failure);
+                return;
+            }
+            if (pending.size() >= 32768 || (!sent && pending.size() >= frameSize))
+                deliver(false, {});
+        }
+        process.kill();
+        process.waitForFinished(1000);
+    }
+};
+
 PcmTrack::PcmTrack(const QUrl &source, const QAudioFormat &pcmFormat)
-    : url(source), format(pcmFormat), m_pcm(QDir::tempPath() + QStringLiteral("/musica-pcm-%1-XXXXXX").arg(QCoreApplication::applicationPid()))
+    : url(source), format(pcmFormat)
 {
-    if (!m_pcm.open()) error = tr("Couldn't create a temporary audio buffer: %1").arg(m_pcm.errorString());
+    m_start.setSingleShot(true);
+    connect(&m_start, &QTimer::timeout, this, &PcmTrack::startDecoder);
     connect(&m_replayGainReader, &QFutureWatcher<QVariantMap>::finished, this, [this] { replayGainInfo = m_replayGainReader.result(); emit ready(); });
 }
 
-PcmTrack::~PcmTrack()
+PcmTrack::~PcmTrack() { cancelDecode(); }
+
+void PcmTrack::cancelDecode()
 {
-    if (m_decoder) m_decoder->stop();
-    if (m_process && m_process->state() != QProcess::NotRunning) { m_process->kill(); m_process->waitForFinished(1000); }
+    m_start.stop();
+    if (const auto pipe = m_pipe) {
+        QMutexLocker lock(&pipe->mutex);
+        pipe->receiver = nullptr;
+        m_pipe.reset();
+        pipe->demand.wakeOne();
+    }
+    if (m_decoder) {
+        disconnect(m_decoder.get(), nullptr, this, nullptr);
+        m_decoder->stop();
+        m_decoder.reset();
+    }
 }
 
 void PcmTrack::setInfo(const QVariantMap &info)
@@ -58,11 +149,22 @@ void PcmTrack::loadReplayGain(const QString &mode)
 
 bool PcmTrack::append(const char *data, qint64 bytes)
 {
-    if (!error.isEmpty()) return false;
-    if (!m_pcm.seek(m_frames * format.bytesPerFrame()) || m_pcm.write(data, bytes) != bytes || !m_pcm.flush()) {
-        error = tr("Couldn't buffer audio: %1").arg(m_pcm.errorString()); return false;
+    const int stride = format.bytesPerFrame();
+    if (!error.isEmpty() || stride <= 0 || bytes < 0 || bytes % stride) return false;
+    const qint64 count = bytes / stride;
+    if (!streaming()) {
+        // Prebuilt PCM supplied directly to the mixer.
+        m_pcm.append(data, bytes);
+    } else {
+        if (count > m_capacity) return false;
+        const auto offset = (m_frames - m_origin) % m_capacity * stride;
+        const auto first = qMin(bytes, m_capacity * stride - offset);
+        if (m_pcm.size() < offset + first) m_pcm.resize(offset + first);
+        std::memcpy(m_pcm.data() + offset, data, first);
+        if (first < bytes) std::memcpy(m_pcm.data(), data + first, bytes - first);
+        m_first = qMax(m_first, m_frames + count - m_capacity);
     }
-    m_frames += bytes / format.bytesPerFrame();
+    m_frames += count;
     return true;
 }
 
@@ -70,56 +172,131 @@ qint64 PcmTrack::durationFrames() const { return complete ? m_frames : qMax(m_fr
 
 QByteArray PcmTrack::readFrames(qint64 position, int count)
 {
-    if (position < 0 || position >= m_frames || !m_pcm.seek(position * format.bytesPerFrame())) return {};
-    return m_pcm.read(qMin<qint64>(count, m_frames - position) * format.bytesPerFrame());
+    if (!contains(position) || count <= 0) return {};
+    const auto length = qMin<qint64>(count, m_frames - position);
+    const int stride = format.bytesPerFrame();
+    if (!streaming()) return m_pcm.mid(position * stride, length * stride);
+    const auto offset = (position - m_origin) % m_capacity;
+    const auto first = qMin(length, m_capacity - offset);
+    QByteArray result(m_pcm.constData() + offset * stride, first * stride);
+    if (first < length) result.append(m_pcm.constData(), (length - first) * stride);
+    requestThrough(position + length);
+    return result;
 }
 
-void PcmTrack::decode()
+void PcmTrack::requestThrough(qint64 position)
 {
-    if (!error.isEmpty()) { emit ready(); return; }
+    if (complete || !streaming()) return;
+    // Start with two seconds and refill in quarter-second steps as samples
+    // are consumed. Leave three seconds behind the mixer for hardware rewind.
+    const auto rate = format.sampleRate();
+    const qint64 ahead = qMin<qint64>(17LL * rate, 2LL * rate + position - m_origin);
+    const auto target = position + ahead;
+    if (target < m_target + rate / 4) return;
+    m_target = target;
+    if (m_pipe) {
+        QMutexLocker lock(&m_pipe->mutex);
+        m_pipe->allowed = (m_target - m_origin) * format.bytesPerFrame();
+        m_pipe->demand.wakeOne();
+    } else if (m_decoder && m_decoder->bufferAvailable()) {
+        readQtBuffer();
+    }
+}
+
+void PcmTrack::decode(qint64 frame)
+{
+    cancelDecode();
+    complete = false;
+    error.clear();
+    m_origin = m_frames = m_first = qMax<qint64>(0, frame);
+    m_capacity = 20LL * format.sampleRate();
+    m_target = m_origin + 2LL * format.sampleRate();
+    m_discard = 0;
+    m_pcm.clear();
+    // Coalesce scrub gestures and rapid skips before launching a process.
+    m_start.start(45);
+}
+
+void PcmTrack::seekTo(qint64 frame)
+{
+    if (!streaming()) return;
+    // A pending refill may still overwrite the oldest samples after a
+    // backward seek. Allow one second for decoder block rounding.
+    const auto safeStart = m_target - m_capacity + format.sampleRate();
+    if (contains(frame) && (complete || ((m_pipe || m_decoder) && frame >= safeStart))) return;
+    if (frame == m_origin && m_frames == m_origin && !complete && (m_start.isActive() || m_pipe || m_decoder)) return;
+    decode(frame);
+}
+
+void PcmTrack::receive(const QByteArray &data, bool finished, const QString &failure)
+{
+    if (!failure.isEmpty()) error = tr("Couldn't decode audio: %1").arg(failure);
+    const bool first = m_frames == m_origin;
+    if (error.isEmpty() && !data.isEmpty() && !append(data.constData(), data.size()))
+        error = tr("Invalid decoded audio block.");
+    if (finished && m_frames == m_origin && !m_origin && error.isEmpty())
+        error = tr("No audio samples were decoded.");
+    complete = finished && error.isEmpty();
+    if (!error.isEmpty() && m_pipe) cancelDecode();
+    if (first || finished || !error.isEmpty()) emit ready();
+}
+
+void PcmTrack::startDecoder()
+{
     const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     if (!ffmpeg.isEmpty() && url.isLocalFile()) {
-        m_process = std::make_unique<QProcess>();
-        m_process->setProgram(ffmpeg);
-        m_process->setArguments({"-nostdin", "-v", "error", "-threads", "1", "-i", url.toLocalFile(), "-vn", "-ac", QString::number(format.channelCount()),
-            "-ar", QString::number(format.sampleRate()), "-f", QSysInfo::ByteOrder == QSysInfo::LittleEndian ? "f32le" : "f32be", "pipe:1"});
-        connect(m_process.get(), &QProcess::readyReadStandardError, this, [this] { m_decodeError = (m_decodeError + m_process->readAllStandardError()).right(2000); });
-        connect(m_process.get(), &QProcess::readyReadStandardOutput, this, [this] {
-            m_decodeTail.append(m_process->readAllStandardOutput());
-            const auto bytes = m_decodeTail.size() / format.bytesPerFrame() * format.bytesPerFrame();
-            if (bytes > 0) {
-                if (!append(m_decodeTail.constData(), bytes)) m_process->kill();
-                m_decodeTail.remove(0, bytes);
-                emit ready();
-            }
+        QStringList args{"-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1"};
+        if (m_origin)
+            args << "-ss" << QString::number(double(m_origin) / format.sampleRate(), 'f', 9);
+        args << "-i" << url.toLocalFile() << "-vn" << "-ac" << QString::number(format.channelCount())
+             << "-ar" << QString::number(format.sampleRate()) << "-f"
+             << (QSysInfo::ByteOrder == QSysInfo::LittleEndian ? "f32le" : "f32be") << "pipe:1";
+        m_pipe = std::make_shared<Pipe>();
+        m_pipe->receiver = this;
+        m_pipe->allowed = (m_target - m_origin) * format.bytesPerFrame();
+        // Don't tie up the pool used by scans, metadata and artwork.
+        static QThreadPool decoders;
+        decoders.setMaxThreadCount(4);
+        const auto probePath = hasDuration() ? QString{} : url.toLocalFile();
+        decoders.start([pipe = m_pipe, ffmpeg, args, stride = format.bytesPerFrame(), probePath] {
+            pipe->run(ffmpeg, args, stride, probePath);
         });
-        connect(m_process.get(), &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-            if ((code != 0 || status != QProcess::NormalExit) && error.isEmpty()) error = tr("Couldn't decode audio: %1").arg(QString::fromUtf8(m_decodeError).left(500));
-            complete = error.isEmpty(); emit ready();
-        });
-        connect(m_process.get(), &QProcess::errorOccurred, this, [this](QProcess::ProcessError code) {
-            if (code == QProcess::FailedToStart) { error = m_process->errorString(); emit ready(); }
-        });
-        m_process->start();
         return;
     }
+
+    // QAudioDecoder has pull-based backpressure but no seek API. Discard the
+    // prefix on fallback backends without keeping it in the rolling window.
+    m_discard = m_origin;
     m_decoder = std::make_unique<QAudioDecoder>();
     m_decoder->setAudioFormat(format);
-    connect(m_decoder.get(), &QAudioDecoder::bufferReady, this, [this] {
-        const auto buffer = m_decoder->read();
-        if (buffer.format() != format) error = tr("The audio decoder couldn't convert this file to the playback format.");
-        if (!error.isEmpty() || !append(buffer.constData<char>(), buffer.byteCount())) { m_decoder->stop(); emit ready(); return; }
-        emit ready();
-    });
+    connect(m_decoder.get(), &QAudioDecoder::bufferReady, this, &PcmTrack::readQtBuffer);
     connect(m_decoder.get(), &QAudioDecoder::durationChanged, this, [this](qint64 duration) {
-        m_estimatedFrames = duration * format.sampleRate() / 1000; emit ready();
+        if (duration > 0) { m_estimatedFrames = duration * format.sampleRate() / 1000; emit ready(); }
     });
-    connect(m_decoder.get(), &QAudioDecoder::finished, this, [this] { complete = true; emit ready(); });
+    connect(m_decoder.get(), &QAudioDecoder::finished, this, [this] { receive({}, true, {}); });
     connect(m_decoder.get(), qOverload<QAudioDecoder::Error>(&QAudioDecoder::error), this, [this](QAudioDecoder::Error code) {
-        if (code != QAudioDecoder::NoError) { error = m_decoder->errorString(); emit ready(); }
+        if (code != QAudioDecoder::NoError) receive({}, true, m_decoder->errorString());
     });
     m_decoder->setSource(url);
     m_decoder->start();
+}
+
+void PcmTrack::readQtBuffer()
+{
+    if (!m_decoder || m_frames >= m_target || !m_decoder->bufferAvailable()) return;
+    const auto buffer = m_decoder->read();
+    if (!buffer.isValid()) return;
+    if (buffer.format() != format) {
+        m_decoder->stop();
+        receive({}, true, tr("Unsupported audio format."));
+        return;
+    }
+    const qint64 skip = qMin<qint64>(m_discard, buffer.frameCount());
+    m_discard -= skip;
+    if (skip < buffer.frameCount()) {
+        const auto offset = skip * format.bytesPerFrame();
+        receive(QByteArray::fromRawData(buffer.constData<char>() + offset, buffer.byteCount() - offset), false, {});
+    }
 }
 
 AudioMixer::AudioMixer(int rate, int channels) : m_rate(rate), m_channels(channels), m_tokenPrefix(QUuid::createUuid().toString(QUuid::WithoutBraces)) {}
@@ -133,6 +310,7 @@ AudioMixer::Voice AudioMixer::newVoice(const std::shared_ptr<PcmTrack> &track, c
 void AudioMixer::clear() { m_current = {}; m_next = {}; m_outgoing = {}; m_startPending = false; m_ended = false; }
 void AudioMixer::setCurrent(const std::shared_ptr<PcmTrack> &track, const QString &id, qint64 frame, const QString &token)
 {
+    if (track) track->seekTo(frame);
     m_current = track ? newVoice(track, id, frame) : Voice{};
     if (!token.isEmpty()) m_current.token = token;
     m_outgoing = {}; m_startPending = bool(track); m_ended = false;
@@ -147,16 +325,22 @@ bool AudioMixer::crossfadeTo(const std::shared_ptr<PcmTrack> &track, const QStri
     if (!m_current.track || !track || !std::isfinite(seconds) || seconds <= 0
         || !m_current.track->error.isEmpty() || !track->error.isEmpty()) return false;
     const qint64 requested = qRound64(qMin(seconds, 70.0) * m_rate);
-    // Use buffered PCM immediately, including tracks still being decoded.
-    // Leave an incoming frame after the overlap, as with automatic fades.
-    const qint64 length = qMin(requested, qMin(m_current.track->frames() - m_current.frame, track->frames() - 1));
+    if (!m_current.track->contains(m_current.frame) || !track->contains(0)) return false;
+    // Both voices refill independently, even when the overlap exceeds a window.
+    const qint64 length = qMin(requested, qMin(m_current.track->durationFrames() - m_current.frame, track->durationFrames() - 1));
     if (length <= 0) return false;
     m_outgoing = m_current; m_current = newVoice(track, id); m_next = {};
     m_fadeLength = length; m_fadeFrame = 0;
     m_startPending = true; m_ended = false;
     return true;
 }
-void AudioMixer::seek(qint64 frame) { m_current.frame = qMax<qint64>(0, frame); m_outgoing = {}; m_ended = false; }
+void AudioMixer::seek(qint64 frame)
+{
+    m_current.frame = qMax<qint64>(0, frame);
+    if (m_current.track) m_current.track->seekTo(m_current.frame);
+    m_outgoing = {};
+    m_ended = false;
+}
 
 MixerEvent AudioMixer::event(MixerEvent::Kind kind, const Voice &voice, qint64 offset) const
 {
@@ -181,17 +365,25 @@ MixerBlock AudioMixer::render(int requested)
     int rendered = 0;
     if (m_startPending) { block.events.append(event(MixerEvent::Started, m_current, 0)); m_startPending = false; }
     while (rendered < requested && m_current.track) {
-        if (!m_outgoing.track && !stopAfterCurrent && crossfadeSeconds > 0 && m_next.track && m_current.track->complete && m_next.track->complete) {
+        const bool canFade = !stopAfterCurrent && crossfadeSeconds > 0 && m_next.track
+            && m_current.track->hasDuration() && m_next.track->hasDuration()
+            && m_next.track->contains(0) && m_next.track->error.isEmpty();
+        if (!m_outgoing.track && canFade) {
             const auto plan = transitionPlan(*m_current.track, *m_next.track, crossfadeSeconds);
             if (m_current.frame >= plan.first && m_current.frame < m_current.track->frames()) {
                 m_outgoing = m_current; m_current = m_next; m_next = {};
                 m_current.frame = plan.second;
-                m_fadeLength = m_outgoing.track->frames() - m_outgoing.frame; m_fadeFrame = 0;
+                m_fadeLength = m_outgoing.track->durationFrames() - m_outgoing.frame; m_fadeFrame = 0;
                 block.events.append(event(MixerEvent::Started, m_current, rendered));
             }
         }
         if (m_current.frame >= m_current.track->frames()) {
             if (!m_current.track->complete) { block.waiting = true; break; }
+            // A stale duration estimate can put the incoming EOF inside a fade.
+            if (m_outgoing.track) {
+                block.events.append(event(MixerEvent::Finished, m_outgoing, rendered));
+                m_outgoing = {};
+            }
             if (!stopAfterCurrent && gapless && m_next.track && m_next.track->frames() == 0 && m_next.track->error.isEmpty()) { block.waiting = true; break; }
             block.events.append(event(MixerEvent::Finished, m_current, rendered));
             if (!stopAfterCurrent && gapless && m_next.track && m_next.track->frames() > 0 && m_next.track->error.isEmpty()) {
@@ -201,9 +393,14 @@ MixerBlock AudioMixer::render(int requested)
             }
             block.events.append(event(MixerEvent::QueueEnded, m_current, rendered)); m_ended = true; break;
         }
+        if (m_outgoing.track && (m_outgoing.track->complete || !m_outgoing.track->error.isEmpty())
+            && m_outgoing.frame >= m_outgoing.track->frames()) {
+            block.events.append(event(MixerEvent::Finished, m_outgoing, rendered));
+            m_outgoing = {};
+        }
         int count = int(qMin<qint64>(requested - rendered, m_current.track->frames() - m_current.frame));
         if (m_outgoing.track) count = int(qMin<qint64>(count, qMin(m_outgoing.track->frames() - m_outgoing.frame, m_fadeLength - m_fadeFrame)));
-        else if (!stopAfterCurrent && crossfadeSeconds > 0 && m_next.track && m_current.track->complete && m_next.track->complete) {
+        else if (canFade) {
             const auto plan = transitionPlan(*m_current.track, *m_next.track, crossfadeSeconds);
             if (plan.first > m_current.frame) count = int(qMin<qint64>(count, plan.first - m_current.frame));
         }
@@ -235,7 +432,7 @@ MixerBlock AudioMixer::render(int requested)
             }
             m_outgoing.frame += count; m_fadeFrame += count;
             block.events.append(event(MixerEvent::Progress, m_outgoing, rendered + count));
-            if (m_fadeFrame >= m_fadeLength || m_outgoing.frame >= m_outgoing.track->frames()) { block.events.append(event(MixerEvent::Finished, m_outgoing, rendered + count)); m_outgoing = {}; }
+            if (m_fadeFrame >= m_fadeLength || (m_outgoing.track->complete && m_outgoing.frame >= m_outgoing.track->frames())) { block.events.append(event(MixerEvent::Finished, m_outgoing, rendered + count)); m_outgoing = {}; }
         } else if (gainTarget == 1 && m_current.gain == 1) std::memcpy(output + rendered * m_channels, a, size_t(current.size()));
         else for (int frame = 0; frame < count; ++frame) {
             const auto gain = ramp(m_current, gainTarget);

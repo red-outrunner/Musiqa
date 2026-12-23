@@ -43,8 +43,26 @@ For a standalone startup measurement, launch the built application with `--bench
 
 To inspect a real collection, open **Settings → Laptop and performance**. Use the operating system's process monitor to include decoder subprocesses when measuring complete playback resource use.
 
-## Playback writes
+## Playback buffering and writes
 
-The decoder writes 32-bit floating-point PCM to temporary files for the current and upcoming songs. At 48 kHz stereo that is 48,000 × 2 × 4 = 384,000 bytes per second of audio, or about 22 MiB per minute. Decoding can run faster than playback, so writes can arrive in bursts. The operating system determines whether temporary files are held in memory or written to storage.
+Each active decoder keeps up to 20 seconds of 32-bit floating-point PCM in memory. At 48 kHz stereo the audio occupies up to 7.68 MB per track. The player creates no temporary PCM files. Decoder processes, pipe buffers and the output device use additional memory.
+
+Playback starts as soon as samples arrive. The decoder initially fills about two seconds, then gradually builds up to 17 seconds ahead of the mixer. It waits when the buffer is full or playback pauses. Brief CPU spikes can still occur during decoder startup. Rapid track changes and seeks share a 45 ms delay before a new decoder starts, and replacing a track cancels its decoder.
+
+For gapless playback and automatic crossfades, the player normally starts buffering the next track eight seconds before the planned transition. Enabling crossfade on manual skips prepares the first two seconds earlier so a skip can start a fade immediately. During a fade, both tracks refill independently.
+
+Seeks reuse samples in the buffer. For other positions in local files, the player asks FFmpeg to seek directly to the requested timestamp. Without the FFmpeg executable, the Qt decoder reads and discards the prefix, so long seeks can take longer and use more CPU.
 
 Queue position and listening history have 30-second periodic checkpoints. Queue edits, qualified plays and normal shutdown can also trigger saves. A crash may lose the latest interval of progress. The playback state file includes all saved queues and history, so larger histories can increase the size of each save.
+
+### Playback startup comparison
+
+On 23 December 2026, two local runs per build used a fresh profile, Qt's offscreen software renderer and a queue of three identical ten-minute silent MP3s (44.1 kHz stereo, 128 kb/s). The measurement covers the first four seconds after FFmpeg appeared. It sums user and system CPU time for the player and its live and exited children across all cores.
+
+| Measurement | Previous engine | Rolling buffer |
+| --- | ---: | ---: |
+| Combined CPU seconds | 13.65–14.88 | 0.67–0.74 |
+| PCM produced | 460.8 MB | About 3.7 MB |
+| Songs decoded during the sample | 2 | 1 |
+
+The previous engine completed both songs during the sample. The rolling buffer decoded only the beginning of the first song. CPU seconds measure work across cores and can exceed elapsed time. These results describe startup on one machine. Peak CPU percentage, physical disk writes and battery life were not measured.

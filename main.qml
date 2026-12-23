@@ -574,8 +574,7 @@ ApplicationWindow {
         currentUrl = entry.fileUrl;
         if (!blended)
             player.playEntry(id, entry.fileUrl, track);
-        // Start decoding the next entry before metadata notifications can
-        // postpone the debounced queue refresh.
+        // Stage the next entry now. The playback worker schedules decoding.
         prepareTimer.stop();
         prepareNextTrack();
     }
