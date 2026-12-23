@@ -19,6 +19,9 @@ ItemDelegate {
     Accessible.name: (track.title || "Unavailable track") + ", " + (track.artist || "Unknown artist")
     Accessible.description: (track.album || "") + ", " + controller.formatTime(track.duration || 0)
     focusPolicy: Qt.StrongFocus
+    Keys.onEnterPressed: clicked()
+    Keys.onReturnPressed: clicked()
+    Keys.onMenuPressed: controller.openTrackMenu(track, root)
     onClicked: controller.playTrack(track, playbackModel ? playbackModel.entries() : (playbackTracks || controller.visibleTracks.entries()))
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.controller.openTrackMenu(root.track, root) }
     background: Rectangle {

@@ -74,11 +74,18 @@ ApplicationWindow {
     readonly property var visibleSongColumns: Theme.preferences.songColumns.filter(column => column.visible && (!narrowLayout || column.key !== "album" || Theme.preferences.columnsCustomized))
     property string resizingColumn: ""
     property real pendingColumnWidth: 0
-    readonly property real songTitleMinimumWidth: Math.max(Theme.dp(160), Theme.textPixels * 9)
-    readonly property real songTableWidth: Math.max(contentScroll.width, Theme.dp(181) + songTitleMinimumWidth
+    readonly property bool tightTable: contentScroll.width < Theme.dp(570)
+    readonly property real songCellGap: Theme.gap(tightTable ? 6 : 12)
+    readonly property real songEdge: Theme.gap(tightTable ? 7 : 16)
+    readonly property real songCoverSize: Theme.dp(tightTable ? 34 : 40)
+    readonly property real songActionSize: Theme.dp(Theme.preferences.largeControls ? 44 : 30)
+    readonly property real songTitleMinimumWidth: tightTable ? Math.max(Theme.dp(80), Theme.textPixels * 4) : Math.max(Theme.dp(160), Theme.textPixels * 9)
+    // Match the header and row geometry. Keep scrolling for user-sized columns.
+    readonly property real songTableWidth: Math.max(contentScroll.width,
+        2 * songEdge + 2 * Theme.dp(24) + songCoverSize + songTitleMinimumWidth + 2 * songActionSize
         + visibleSongColumns.reduce((sum, column) => sum + songColumnWidth(column), 0)
         + (activePage === "Most Played" ? Theme.dp(84) : 0)
-        + Theme.gap(12) * (6 + visibleSongColumns.length + (activePage === "Most Played" ? 1 : 0)))
+        + songCellGap * (5 + visibleSongColumns.length + (activePage === "Most Played" ? 1 : 0)))
     readonly property bool overviewSummary: activePage === "Overview" && !searchQuery.trim() && activeFilterCount === 0
     property string currentUrl: ""
     property var selectedTrack: null
@@ -185,6 +192,15 @@ ApplicationWindow {
     }
 
     function openExternalFiles(urls, append) { library.openFiles(urls, !!append); }
+    function focusSearch() {
+        if (nowPlayingOpen) closeNowPlaying();
+        searchField.forceActiveFocus();
+        searchField.selectAll();
+    }
+    function clearSearch() {
+        searchField.clear();
+        searchField.focus = false;
+    }
     function commitSearch() { searchDelay.stop(); appliedSearchQuery = searchQuery.trim(); }
     function isPinned(kind, id) { const pins = library.pinnedCollections; return library.collectionPinned(kind, id); }
     function togglePin(kind, id, name) {
@@ -1692,9 +1708,9 @@ ApplicationWindow {
         onActivated: win.previousTrack()
     }
     Shortcut {
-        enabled: !Theme.preferences.capturingShortcut
+        enabled: !win.queueOpen && !Theme.preferences.capturingShortcut
         sequence: Theme.preferences.shortcuts.search
-        onActivated: searchField.forceActiveFocus()
+        onActivated: win.focusSearch()
     }
     Shortcut {
         enabled: !Theme.preferences.capturingShortcut
@@ -1718,12 +1734,11 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !Theme.preferences.capturingShortcut
+        enabled: !win.queueOpen && !Theme.preferences.capturingShortcut
         onActivated: {
-            if (win.queueOpen) win.queueOpen = false;
-            else if (win.fullscreenNowPlaying) win.leaveFullscreenNowPlaying();
+            if (win.fullscreenNowPlaying) win.leaveFullscreenNowPlaying();
             else if (win.nowPlayingOpen) win.closeNowPlaying();
-            else searchField.focus = false;
+            else win.clearSearch();
         }
     }
 
@@ -2114,8 +2129,8 @@ ApplicationWindow {
             anchors {
                 left: parent.left
                 right: parent.right
-                leftMargin: Theme.gap(34)
-                rightMargin: Theme.gap(34)
+                leftMargin: Theme.gap(win.width < Theme.dp(650) ? 14 : 34)
+                rightMargin: Theme.gap(win.width < Theme.dp(650) ? 14 : 34)
                 top: parent.top
             }
             spacing: Theme.gap(win.narrowLayout ? 8 : 16)
@@ -2123,7 +2138,7 @@ ApplicationWindow {
                 objectName: "sidebarToggleButton"
                 symbol: "sidebar"
                 label: win.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
-                enabled: !win.narrowLayout
+                visible: !win.narrowLayout
                 onClicked: win.sidebarCollapsed = !win.sidebarCollapsed
             }
             IconButton {
@@ -2135,10 +2150,12 @@ ApplicationWindow {
             }
             Text {
                 text: win.shortLayout ? win.pageTitle : "Your library"
-                visible: !win.narrowLayout || win.shortLayout
-                Layout.fillWidth: true
+                visible: !win.narrowLayout || (win.shortLayout && !searchField.activeFocus && !win.searching)
                 Layout.minimumWidth: 0
-                Layout.maximumWidth: mainArea.width * 0.3
+                Layout.maximumWidth: topBar.width * 0.30
+                ToolTip.visible: titleHover.hovered && truncated
+                ToolTip.text: text
+                HoverHandler { id: titleHover }
                 elide: Text.ElideRight
                 color: Theme.secondary
                 font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(13)
@@ -2146,16 +2163,38 @@ ApplicationWindow {
             }
             Item {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                visible: topBar.width > Theme.dp(780)
             }
             Rectangle {
-                Layout.preferredWidth: Math.min(mainArea.width * (win.narrowLayout ? 0.75 : 0.5), Theme.dp(420))
+                id: searchBox
+                readonly property string shortcut: Theme.preferences.shortcuts.search || ""
+                Layout.preferredWidth: Theme.dp(140)
                 Layout.fillWidth: true
                 Layout.minimumWidth: Theme.dp(80)
-                Layout.maximumWidth: Theme.dp(420)
+                Layout.maximumWidth: topBar.width > Theme.dp(780) ? Theme.dp(420) : Number.POSITIVE_INFINITY
                 Layout.preferredHeight: Theme.controlHeight(38)
                 radius: Theme.dp(20)
                 color: Theme.input
-                border.color: searchField.activeFocus ? Theme.border : Theme.border
+                border.color: searchField.activeFocus ? Theme.accent : Theme.border
+                border.width: searchField.activeFocus ? 2 : 1
+                Rectangle {
+                    id: keyHint
+                    anchors { right: parent.right; rightMargin: Theme.gap(10); verticalCenter: parent.verticalCenter }
+                    visible: !searchField.activeFocus && !searchField.text && searchBox.shortcut.length > 0
+                        && searchBox.width > width + Theme.dp(150)
+                    width: keyText.implicitWidth + Theme.gap(12)
+                    height: keyText.implicitHeight + Theme.gap(4)
+                    radius: Theme.dp(5); color: Theme.raised
+                    Text {
+                        id: keyText
+                        anchors.centerIn: parent
+                        text: searchBox.shortcut
+                        color: Theme.secondary
+                        font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(10)
+                    }
+                    TapHandler { onTapped: win.focusSearch() }
+                }
                 Icon {
                     x: Theme.dp(13)
                     anchors.verticalCenter: parent.verticalCenter
@@ -2169,13 +2208,14 @@ ApplicationWindow {
                     objectName: "searchField"
                     anchors {
                         fill: parent
-                        leftMargin: Theme.gap(35)
-                        rightMargin: Theme.gap(28)
+                        leftMargin: Theme.dp(36)
+                        rightMargin: keyHint.visible ? keyHint.width + Theme.gap(16) : text.length ? Theme.dp(32) : Theme.dp(10)
                     }
                     padding: Theme.gap(0)
                     font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(11)
                     color: win.textColor
-                    placeholderText: win.activePage === "Genres" && !win.collectionName ? "Search genres" : "Search songs, artists, albums, genres"
+                    placeholderText: width > Theme.textPixels * 18 ? "Search songs, artists, albums, genres"
+                        : width > Theme.textPixels * 8 ? "Search library" : "Search"
                     placeholderTextColor: Theme.muted
                     selectByMouse: true
                     background: Item {}
@@ -2201,11 +2241,12 @@ ApplicationWindow {
                     symbol: "close"
                     label: "Clear search"
                     visible: searchField.text.length > 0
-                    onClicked: searchField.clear()
+                    onClicked: win.clearSearch()
                 }
             }
             IconButton {
                 objectName: "scanLibraryButton"
+                visible: !(win.shortLayout && win.narrowLayout && compactActionsButton.visible)
                 symbol: "refresh"
                 label: library.scanning ? library.scanStatus : "Scan library for changes"
                 enabled: !library.scanning
@@ -2213,6 +2254,7 @@ ApplicationWindow {
             }
             IconButton {
                 objectName: "undoActionButton"; symbol: "undo"
+                visible: !win.narrowLayout || win.canUndoAction
                 enabled: win.canUndoAction
                 label: win.canUndoAction ? "Undo " + win.undoActionLabel : "Undo"
                 onClicked: win.undoLastAction()
@@ -2223,6 +2265,17 @@ ApplicationWindow {
                 symbol: "filter"
                 label: "Advanced search" + (win.activeFilterCount ? " · " + win.activeFilterCount + " filters active" : "")
                 checked: win.activeFilterCount > 0
+                Rectangle {
+                    visible: win.activeFilterCount > 0
+                    anchors { right: parent.right; top: parent.top }
+                    width: Math.max(Theme.dp(14), filterCount.implicitWidth + Theme.dp(4))
+                    height: Math.max(Theme.dp(14), filterCount.implicitHeight)
+                    radius: height / 2; color: Theme.accent
+                    Text {
+                        id: filterCount; anchors.centerIn: parent; text: win.activeFilterCount
+                        color: Theme.onAccent; font.bold: true; font.pixelSize: Theme.dp(11)
+                    }
+                }
                 onClicked: { advancedSearch.details = win.songFilters; advancedSearch.open(); }
             }
             IconButton {
@@ -2235,6 +2288,12 @@ ApplicationWindow {
                 Menu {
                     id: compactActions
                     font: Theme.controlFont
+                    MenuItem {
+                        visible: win.narrowLayout; height: visible ? implicitHeight : 0
+                        text: library.scanning ? library.scanStatus : "Scan library for changes"
+                        enabled: !library.scanning
+                        onTriggered: library.rescan()
+                    }
                     MenuItem { text: "Add music…"; onTriggered: fileDialog.open() }
                     MenuItem { text: "Add a folder…"; onTriggered: folderDialog.open() }
                     MenuItem { text: "Manage albums…"; onTriggered: albumEditor.start(win.collectionKind === "album" ? win.collectionId : "") }
@@ -2267,8 +2326,8 @@ ApplicationWindow {
                 right: parent.right
                 top: topBar.bottom
                 bottom: parent.bottom
-                leftMargin: Theme.gap(34)
-                rightMargin: Theme.gap(34)
+                leftMargin: Theme.gap(win.width < Theme.dp(650) ? 14 : 34)
+                rightMargin: Theme.gap(win.width < Theme.dp(650) ? 14 : 34)
                 bottomMargin: Theme.gap(16)
             }
             clip: true
@@ -2345,6 +2404,7 @@ ApplicationWindow {
                         onClicked: importPlaylistDialog.open()
                     }
                     ActionButton {
+                        visible: !win.overviewSummary || library.trackCount > 0
                         text: win.activePage === "Playlists" ? "New playlist" : "Add music"
                         symbol: "plus"
                         primary: false
@@ -2361,6 +2421,8 @@ ApplicationWindow {
                 OverviewPane {
                     objectName: "overviewPane"
                     controller: win
+                    onAddFiles: fileDialog.open()
+                    onAddFolder: folderDialog.open()
                     visible: win.overviewSummary
                     Layout.fillWidth: true
                 }
@@ -2748,15 +2810,19 @@ ApplicationWindow {
                         }
                         KeyboardButton {
                             id: sortButton
+                            readonly property bool iconOnly: win.tightTable || (win.collectionName.length > 0 && win.narrowLayout)
+                            ToolTip.visible: iconOnly && (hovered || visualFocus)
+                            ToolTip.text: Accessible.name
                             Accessible.name: "Sort by " + label(win.sortBy)
                             function label(key) { return key === "Plays" ? "Most played" : key === "Rare" ? "Least played" : key; }
                             implicitHeight: Theme.dp(32)
-                            implicitWidth: Theme.dp(146)
+                            implicitWidth: iconOnly ? Theme.dp(36) : Math.max(Theme.dp(124), contentItem.implicitWidth + horizontalPadding * 2)
                             hoverEnabled: true
                             onClicked: sortMenu.popup()
                             background: Rectangle {
                                 radius: Theme.dp(6)
                                 color: sortButton.hovered ? Theme.hover : "transparent"
+                                border.color: sortButton.visualFocus ? Theme.accent : "transparent"
                             }
                             contentItem: RowLayout {
                                 spacing: Theme.gap(7)
@@ -2767,11 +2833,13 @@ ApplicationWindow {
                                     Layout.preferredHeight: Theme.dp(16)
                                 }
                                 Text {
+                                    visible: !sortButton.iconOnly
                                     text: sortButton.label(win.sortBy)
                                     color: Theme.secondary
                                     font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(11)
                                 }
                                 Icon {
+                                    visible: !sortButton.iconOnly
                                     name: "chevron"
                                     color: Theme.muted
                                     Layout.preferredWidth: Theme.dp(12)
@@ -2801,15 +2869,15 @@ ApplicationWindow {
                     Item {
                         id: songColumns
                         Layout.fillWidth: true
-                        Layout.leftMargin: Theme.gap(15)
-                        Layout.rightMargin: Theme.gap(18)
+                        Layout.leftMargin: win.songEdge
+                        Layout.rightMargin: win.songEdge
                         implicitHeight: songHeader.implicitHeight
                         clip: true
                         RowLayout {
                         id: songHeader
                         x: -songList.contentX
-                        width: win.songTableWidth - Theme.gap(33)
-                        spacing: Theme.gap(12)
+                        width: win.songTableWidth - 2 * win.songEdge
+                        spacing: win.songCellGap
                         CheckBox {
                             objectName: "selectAllSongs"
                             Layout.preferredWidth: Theme.dp(24)
@@ -2832,6 +2900,7 @@ ApplicationWindow {
                         }
                         Text {
                             text: "TITLE"
+                            Layout.leftMargin: win.songCoverSize + win.songCellGap
                             color: Theme.muted
                             font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(9)
                             font.letterSpacing: 1.3
@@ -2847,6 +2916,7 @@ ApplicationWindow {
                                 Text {
                                     anchors.fill: parent; anchors.rightMargin: Theme.gap(8)
                                     verticalAlignment: Text.AlignVCenter
+                                    horizontalAlignment: headerColumn.modelData.key === "duration" ? Text.AlignRight : Text.AlignLeft
                                     text: headerColumn.modelData.key === "duration" ? "TIME" : headerColumn.modelData.key.toUpperCase()
                                     color: Theme.muted; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(9)
                                     elide: Text.ElideRight
@@ -2875,10 +2945,10 @@ ApplicationWindow {
                             Layout.preferredWidth: Theme.dp(84)
                         }
                         Item {
-                            Layout.preferredWidth: Theme.dp(30)
+                            Layout.preferredWidth: win.songActionSize
                         }
                         Item {
-                            Layout.preferredWidth: Theme.dp(30)
+                            Layout.preferredWidth: win.songActionSize
                         }
                         }
                     }
@@ -2926,6 +2996,7 @@ ApplicationWindow {
                             Accessible.name: (track.title || "Unavailable track") + ", " + (track.artist || "Unknown artist")
                             Accessible.description: (track.album || "") + ", " + win.formatTime(track.duration || 0)
                             Accessible.onPressAction: win.playTrack(songRow.track, win.visibleTracks.entries())
+                            Keys.onMenuPressed: win.openTrackMenu(songRow.track, rowMoreButton)
                             Keys.onReturnPressed: win.playTrack(songRow.track, win.visibleTracks.entries())
                             Keys.onEnterPressed: win.playTrack(songRow.track, win.visibleTracks.entries())
                             function focusNeighbor(offset) {
@@ -2981,10 +3052,10 @@ ApplicationWindow {
                             RowLayout {
                                 anchors {
                                     fill: parent
-                                    leftMargin: Theme.gap(15)
-                                    rightMargin: Theme.gap(18)
+                                    leftMargin: win.songEdge
+                                    rightMargin: win.songEdge
                                 }
-                                spacing: Theme.gap(12)
+                                spacing: win.songCellGap
                                 CheckBox {
                                     objectName: "selectSong" + songRow.index
                                     Layout.preferredWidth: Theme.dp(24)
@@ -3012,6 +3083,13 @@ ApplicationWindow {
                                 }
                                 Item {
                                     visible: !songRow.reorderable
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: songRow.current
+                                        acceptedButtons: Qt.LeftButton
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.togglePlayback()
+                                    }
                                     Layout.preferredWidth: Theme.dp(24)
                                     Layout.preferredHeight: Theme.dp(22)
                                     Text {
@@ -3031,8 +3109,8 @@ ApplicationWindow {
                                     }
                                 }
                                 CoverArt {
-                                    Layout.preferredWidth: Theme.dp(40)
-                                    Layout.preferredHeight: Theme.dp(40)
+                                    Layout.preferredWidth: win.songCoverSize
+                                    Layout.preferredHeight: win.songCoverSize
                                     radius: Theme.dp(5)
                                     artwork: songRow.track.artwork
                                     artStyle: songRow.track.artStyle
@@ -3044,6 +3122,10 @@ ApplicationWindow {
                                     Text {
                                         objectName: "songTitleLabel" + songRow.index
                                         text: songRow.track.title
+                                        HoverHandler { id: songTitleHover }
+                                        ToolTip.visible: truncated && songTitleHover.hovered
+                                        ToolTip.delay: 500
+                                        ToolTip.text: text
                                         color: songRow.current ? win.accent : Theme.text
                                         font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12)
                                         font.weight: Font.Medium
@@ -3066,6 +3148,7 @@ ApplicationWindow {
                                         color: Theme.muted; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(10)
                                         Layout.preferredWidth: win.songColumnWidth(modelData)
                                         horizontalAlignment: modelData.key === "duration" ? Text.AlignRight : Text.AlignLeft
+                                        rightPadding: Theme.gap(8)
                                         elide: Text.ElideRight
                                     }
                                 }
@@ -3083,7 +3166,7 @@ ApplicationWindow {
                                     label: songRow.track.favorite ? "Remove from favorites" : "Add to favorites"
                                     glyphColor: songRow.track.favorite ? "#ef4444" : Theme.muted
                                     filled: songRow.track.favorite
-                                    Layout.preferredWidth: Theme.dp(30)
+                                    Layout.preferredWidth: win.songActionSize
                                     Layout.preferredHeight: Theme.dp(30)
                                     padding: Theme.gap(8)
                                     onClicked: library.toggleFavorite(songRow.track.fileUrl)
@@ -3093,7 +3176,7 @@ ApplicationWindow {
                                     objectName: "songOptions" + songRow.index
                                     symbol: "more"
                                     label: "Song options"
-                                    Layout.preferredWidth: Theme.dp(30)
+                                    Layout.preferredWidth: win.songActionSize
                                     Layout.preferredHeight: Theme.dp(30)
                                     padding: Theme.gap(7)
                                     onClicked: win.openTrackMenu(songRow.track, rowMoreButton)
@@ -3107,7 +3190,15 @@ ApplicationWindow {
                         Layout.topMargin: Theme.gap(12)
                         Layout.bottomMargin: Theme.gap(23)
                         spacing: Theme.gap(9)
+                        ActionButton {
+                            visible: win.activeFilterCount > 0 && !library.scanning
+                            objectName: "clearEmptyFilters"
+                            text: "Clear filters"; symbol: "close"
+                            Layout.alignment: Qt.AlignHCenter
+                            onClicked: win.songFilters = ({})
+                        }
                         Icon {
+                            visible: win.activeFilterCount === 0
                             name: win.searchQuery ? "search" : win.activePage === "Favorites" ? "heart" : "music"
                             color: Theme.muted
                             Layout.preferredWidth: Theme.dp(29)
@@ -3115,13 +3206,14 @@ ApplicationWindow {
                             Layout.alignment: Qt.AlignHCenter
                         }
                         Text {
-                            text: library.scanning ? library.scanStatus : win.searchQuery ? "No matching music" : win.activePage === "Most Played" ? "No played songs yet" : win.activePage === "Playlists" ? (win.collectionName ? "This playlist is empty" : "No playlists") : win.activePage === "Favorites" ? "No favorites" : win.activePage === "Genres" && !win.collectionName ? "No genres" : "No songs"
+                            text: library.scanning ? library.scanStatus : win.activeFilterCount ? "No songs match your filters" : win.searchQuery ? "No matching music" : win.activePage === "Most Played" ? "No played songs yet" : win.activePage === "Playlists" ? (win.collectionName ? "This playlist is empty" : "No playlists") : win.activePage === "Favorites" ? "No favorites" : win.activePage === "Genres" && !win.collectionName ? "No genres" : "No songs"
                             color: Theme.secondary
                             font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(13)
                             font.weight: Font.Medium
                             Layout.alignment: Qt.AlignHCenter
                         }
                         Text {
+                            visible: !win.activeFilterCount
                             text: win.searchQuery ? "Try another song, artist, album, or genre." : win.activePage === "Most Played" ? "Play at least 50% of a song to add a listen." : win.activePage === "Playlists" ? "Use a song's three-dot menu to add it to a playlist." : win.activePage === "Favorites" ? "Tap the heart beside a song to keep it here." : "Add audio files or a music folder."
                             color: Theme.muted
                             font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(11)
@@ -3384,10 +3476,31 @@ ApplicationWindow {
                 TextField {
                     id: queueSearchField
                     objectName: "queueSearchField"
+                    // A modal popup owns its shortcut context.
+                    Shortcut {
+                        sequence: Theme.preferences.shortcuts.search
+                        enabled: win.queueOpen && !Theme.preferences.capturingShortcut
+                        onActivated: { queueSearchField.forceActiveFocus(); queueSearchField.selectAll(); }
+                    }
+                    Shortcut {
+                        sequence: "Escape"
+                        enabled: win.queueOpen && queueSearchField.text.length > 0
+                        onActivated: queueSearchField.clear()
+                    }
                     Layout.fillWidth: true
                     Layout.minimumWidth: Theme.dp(45)
                     font: Theme.controlFont; selectByMouse: true
                     placeholderText: "Search queue"
+                    rightPadding: clearQueueSearch.visible ? clearQueueSearch.width + Theme.gap(4) : leftPadding
+                    IconButton {
+                        id: clearQueueSearch
+                        objectName: "clearQueueSearch"
+                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                        width: Theme.dp(28); height: width; padding: Theme.dp(6)
+                        symbol: "close"; label: "Clear queue search"
+                        visible: queueSearchField.text.length > 0
+                        onClicked: { queueSearchField.clear(); queueSearchField.forceActiveFocus(); }
+                    }
                     maximumLength: 512
                     onTextChanged: win.queueSearch = text
                     Accessible.name: "Search queued songs by title, artist or album"
@@ -3441,7 +3554,9 @@ ApplicationWindow {
             }
             Label {
                 visible: win.queueSearch.length > 0 || !win.shortLayout
-                text: (win.queueSearch.length ? queueEntries.count + " matches · " : "") + win.queueCount + " queued"
+                text: win.queueSearch.trim() && !queueEntries.count && !queueSearchTimer.running
+                    ? "No matching songs in this queue"
+                    : (win.queueSearch.trim() ? queueEntries.count + (queueEntries.count === 1 ? " match · " : " matches · ") : "") + win.queueCount + " queued"
                 color: Theme.muted; font: Theme.controlFont; Layout.fillWidth: true
             }
             ListView {

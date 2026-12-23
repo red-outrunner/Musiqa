@@ -141,7 +141,9 @@ Rectangle {
         ScrollBar.vertical: ScrollBar {}
     RowLayout {
         id: nowPlayingContent
-        width: detailsScroll.width
+        width: Math.min(detailsScroll.width, Theme.dp(990))
+        x: (detailsScroll.width - width) / 2
+        y: Math.max(0, (detailsScroll.height - implicitHeight) / 2)
 
         spacing: Theme.gap(root.width < Theme.dp(850) ? 20 : 32)
         CoverArt {
@@ -242,40 +244,16 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.topMargin: root.height < 600 ? 1 : 12
                 spacing: Theme.gap(1)
-                Slider {
+                PlaybackSlider {
                     id: seekSlider
                     objectName: "nowPlayingSeekSlider"
-                    focusPolicy: Qt.StrongFocus
-                    stepSize: Theme.preferences.seekSeconds * 1000
                     Layout.fillWidth: true
-                    from: 0
                     to: Math.max(1, root.duration)
                     value: root.position
                     enabled: root.seekable
-                    Accessible.name: "Playback position"
+                    Keys.onLeftPressed: root.seekRequested(Math.max(0, value - Theme.preferences.seekSeconds * 1000))
+                    Keys.onRightPressed: root.seekRequested(Math.min(to, value + Theme.preferences.seekSeconds * 1000))
                     onMoved: root.seekRequested(value)
-                    background: Rectangle {
-                        x: seekSlider.leftPadding
-                        y: seekSlider.topPadding + seekSlider.availableHeight / 2 - 2
-                        width: seekSlider.availableWidth
-                        height: Theme.dp(4)
-                        radius: Theme.dp(2)
-                        color: Theme.border
-                        Rectangle {
-                            width: seekSlider.visualPosition * parent.width
-                            height: parent.height
-                            radius: Theme.dp(2)
-                            color: Theme.accent
-                        }
-                    }
-                    handle: Rectangle {
-                        x: seekSlider.leftPadding + seekSlider.visualPosition * (seekSlider.availableWidth - width)
-                        y: seekSlider.topPadding + (seekSlider.availableHeight - height) / 2
-                        width: Theme.dp(10)
-                        height: Theme.dp(10)
-                        radius: Theme.dp(5)
-                        color: Theme.accent
-                    }
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -359,40 +337,13 @@ Rectangle {
                     label: root.muted ? "Unmute" : "Mute"
                     onClicked: root.muteRequested()
                 }
-                Slider {
-                    id: volumeSlider
+                PlaybackSlider {
                     objectName: "nowPlayingVolumeSlider"
-                    Layout.preferredWidth: Math.min(155, root.width * 0.17)
-                    from: 0
-                    to: 1
+                    Layout.preferredWidth: Math.min(Theme.dp(155), root.width * 0.22)
+                    volumeControl: true
+                    muted: root.muted
                     value: root.volume
-                    Accessible.name: "Volume"
-                    focusPolicy: Qt.StrongFocus
-                    stepSize: 0.02
                     onMoved: root.volumeRequested(value)
-                    background: Rectangle {
-                        x: volumeSlider.leftPadding
-                        y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - 2
-                        width: volumeSlider.availableWidth
-                        height: Theme.dp(3)
-                        radius: Theme.dp(2)
-                        color: Theme.border
-                        Rectangle {
-                            width: volumeSlider.visualPosition * parent.width
-                            height: parent.height
-                            radius: Theme.dp(2)
-                            color: Theme.accent
-                        }
-                    }
-                    handle: Rectangle {
-                        x: volumeSlider.leftPadding + volumeSlider.visualPosition * (volumeSlider.availableWidth - width)
-                        y: volumeSlider.topPadding + (volumeSlider.availableHeight - height) / 2
-                        width: Theme.dp(8)
-                        height: Theme.dp(8)
-                        radius: Theme.dp(4)
-                        color: Theme.accent
-                        visible: volumeSlider.visualFocus || volumeSlider.hovered || volumeSlider.pressed
-                    }
                 }
             }
         }

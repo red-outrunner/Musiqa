@@ -14,6 +14,7 @@
         <file>components/ShareDialog.qml</file>
         <file>components/QueueManagerDialog.qml</file>
         <file>components/QueuePlaylistDialog.qml</file>
+        <file>components/PlaybackSlider.qml</file>
         <file>components/PlayerBar.qml</file>
         <file>components/ArtistLinks.qml</file>
         <file>components/AboutDialog.qml</file>

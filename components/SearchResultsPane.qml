@@ -106,11 +106,13 @@ Item {
                     id: groupRow
                     ItemDelegate {
                         id: group
+                        Keys.onReturnPressed: clicked()
+                        Keys.onEnterPressed: clicked()
                         objectName: "searchGroup" + resultRow.index
                         implicitHeight: Theme.rowHeight(72)
                         onClicked: root.controller.openCollection(root.controller.searchCategory === "artist" ? "Artists" : root.controller.searchCategory === "genre" ? "Genres" : "Albums", Object.assign({}, resultRow.entry, {kind: root.controller.searchCategory}))
                         TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.controller.openGroupMenu(resultRow.entry, root.controller.searchCategory, group) }
-                        background: Rectangle { radius: Theme.dp(6); color: group.hovered ? Theme.hover : "transparent" }
+                        background: Rectangle { radius: Theme.dp(6); color: group.hovered || group.visualFocus ? Theme.hover : "transparent"; border.color: group.visualFocus ? Theme.accent : "transparent" }
                         contentItem: RowLayout {
                             spacing: Theme.gap(12)
                             CoverArt { artwork: resultRow.entry.artwork || ""; artStyle: resultRow.entry.artStyle || 0; Layout.preferredWidth: Theme.dp(48); Layout.preferredHeight: Theme.dp(48); radius: root.controller.searchCategory === "artist" ? width / 2 : Theme.dp(6) }
@@ -125,7 +127,31 @@ Item {
                     }
                 }
             }
-            Label { anchors.centerIn: parent; visible: results.count === 0; text: root.controller.appliedSearchQuery ? "No matching " + root.controller.searchCategory + "s" : "Searching…"; color: Theme.muted; font: Theme.controlFont }
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: parent.width
+                visible: results.count === 0
+                spacing: Theme.gap(12)
+                Label {
+                    Layout.fillWidth: true
+                    text: !root.controller.appliedSearchQuery ? "Searching…"
+                        : root.controller.searchCategory === "song" && root.controller.activeFilterCount
+                        ? "No songs match this search and your filters" : "No matching " + root.controller.searchCategory + "s"
+                    color: Theme.secondary; font: Theme.controlFont
+                    horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+                }
+                ActionButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: !!root.controller.appliedSearchQuery
+                    readonly property bool hasFilters: root.controller.searchCategory === "song" && root.controller.activeFilterCount > 0
+                    text: hasFilters ? "Clear filters" : "Clear search"
+                    symbol: "close"; primary: false
+                    onClicked: {
+                        if (hasFilters) root.controller.songFilters = ({});
+                        else root.controller.clearSearch();
+                    }
+                }
+            }
         }
     }
 }

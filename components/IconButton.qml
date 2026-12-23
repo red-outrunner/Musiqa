@@ -27,9 +27,11 @@ Button {
     ToolTip.delay: 600
     background: Rectangle {
         radius: width / 2
-        color: root.down ? Theme.hover : root.hovered ? Theme.hover : root.surfaceColor
+        color: root.surfaceColor.a > 0
+            ? (root.down ? Qt.darker(root.surfaceColor, 1.15) : root.hovered ? Qt.lighter(root.surfaceColor, 1.1) : root.surfaceColor)
+            : root.down ? Theme.selected : root.hovered ? Theme.hover : "transparent"
         border.width: root.visualFocus ? 2 : 0
-        border.color: Theme.accent
+        border.color: root.surfaceColor.a > 0 ? Theme.text : Theme.accent
         Behavior on color {
             ColorAnimation {
                 duration: Theme.preferences.reduceEffects ? 0 : 120

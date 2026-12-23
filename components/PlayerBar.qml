@@ -31,6 +31,14 @@ Rectangle {
             spacing: Theme.gap(10)
             Button {
                 objectName: "nowPlayingCoverButton"
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: -Theme.dp(3)
+                    visible: parent.visualFocus || parent.hovered
+                    color: "transparent"; radius: Theme.dp(8)
+                    border.width: 2; border.color: Theme.accent
+                }
                 Layout.preferredWidth: Theme.dp(44); Layout.preferredHeight: Theme.dp(44)
                 padding: 0; enabled: !!root.track
                 Accessible.name: "Open now playing"
@@ -44,6 +52,11 @@ Rectangle {
                 spacing: Theme.gap(4)
                 Text {
                     objectName: "footerSongTitle"
+                    HoverHandler { id: titleHover; enabled: !!root.track; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { enabled: !!root.track; onTapped: root.controller.toggleNowPlaying() }
+                    ToolTip.visible: titleHover.hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: "Open Now Playing"
                     text: root.track ? root.track.title : "No song selected"
                     color: Theme.text; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12)
                     font.weight: Font.DemiBold; elide: Text.ElideRight
@@ -53,7 +66,7 @@ Rectangle {
                     objectName: "footerArtistLink"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
                     track: root.track
-                    placeholder: ""
+                    placeholder: root.track ? "" : "Choose a song to play"
                     onArtistChosen: function(credit) { root.controller.openArtistCredit(credit); }
                 }
             }
@@ -121,25 +134,15 @@ Rectangle {
                 font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(9)
                 Layout.preferredWidth: Math.max(implicitWidth, Theme.dp(32))
             }
-            Slider {
+            PlaybackSlider {
                 id: progress
                 objectName: "progressSlider"
                 Layout.fillWidth: true; Layout.minimumWidth: Theme.dp(60)
-                from: 0; to: Math.max(1, root.player.duration); value: (root.visible && root.controller.uiActive ? root.player.position : 0)
+                to: Math.max(1, root.player.duration)
+                value: root.visible && root.controller.uiActive ? root.player.position : 0
                 enabled: !!root.track && root.player.seekable
                 onMoved: root.controller.seekPlayback(value)
                 Accessible.name: "Song position"
-                background: Rectangle {
-                    x: progress.leftPadding; y: progress.topPadding + progress.availableHeight / 2 - 2
-                    width: progress.availableWidth; height: 3; radius: 2; color: Theme.border
-                    Rectangle { width: progress.visualPosition * parent.width; height: parent.height; radius: 2; color: Theme.accent }
-                }
-                handle: Rectangle {
-                    x: progress.leftPadding + progress.visualPosition * (progress.availableWidth - width)
-                    y: progress.topPadding + (progress.availableHeight - height) / 2
-                    width: Theme.dp(9); height: Theme.dp(9); radius: Theme.dp(5); color: Theme.accent
-                    visible: progress.hovered || progress.pressed || progress.visualFocus
-                }
             }
             Text {
                 text: root.controller.formatTime(root.player.duration); color: Theme.muted
@@ -181,14 +184,13 @@ Rectangle {
                 label: root.controller.muted ? "Unmute" : "Mute"
                 onClicked: root.controller.muted = !root.controller.muted
             }
-            Slider {
+            PlaybackSlider {
                 objectName: "volumeSlider"
-                Layout.preferredWidth: Theme.dp(85)
-                from: 0; to: 1; value: root.library.volume
+                Layout.preferredWidth: Theme.dp(90)
+                volumeControl: true
+                muted: root.controller.muted
+                value: root.library.volume
                 onMoved: { root.library.volume = value; root.controller.muted = false; }
-                Accessible.name: "Volume"
-                focusPolicy: Qt.StrongFocus
-                stepSize: 0.02
             }
             Item { Layout.fillWidth: root.stacked }
         }

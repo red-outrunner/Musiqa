@@ -189,6 +189,49 @@ private slots:
         TrackListModel restored(QSettings().fileName(), false); QVERIFY(restored.collectionPinned("album", pinnedAlbum)); QCOMPARE(restored.pinnedCollections().size(), 1);
     }
 
+    void compactLibraryAndQueueSearchShortcuts()
+    {
+        QVERIFY(seedLibrary());
+        QQmlApplicationEngine engine;
+        QSignalSpy warnings(&engine, &QQmlApplicationEngine::warnings);
+        auto *window = loadWindow(engine); QVERIFY2(window, qPrintable(errors(warnings)));
+        QTRY_VERIFY(window->property("sessionRestored").toBool());
+        window->resize(720, 480);
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        QVERIFY(click(window, "navSongs"));
+        auto *list = findItem(window->contentItem(), "songList"); QVERIFY(list);
+        QTRY_VERIFY(list->property("contentWidth").toReal() <= list->width() + 1);
+        QVERIFY(insideWindow(window, findItem(window->contentItem(), "songOptions0")));
+
+        auto *field = findItem(window->contentItem(), "searchField"); QVERIFY(field);
+        field->setProperty("text", "First");
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(field->hasActiveFocus());
+        QCOMPARE(field->property("selectedText").toString(), QString("First"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("searching").toBool());
+        QCOMPARE(window->property("activePage").toString(), QString("Songs"));
+
+        QVERIFY(click(window, "queueButton"));
+        auto *queue = findItem(window->contentItem(), "queueSearchField"); QVERIFY(queue);
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(queue->hasActiveFocus());
+        queue->setProperty("text", "Second");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(window->property("queueSearch").toString().isEmpty());
+        QVERIFY(window->property("queueOpen").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("queueOpen").toBool());
+
+        auto *volume = findItem(window->contentItem(), "volumeSlider"); QVERIFY(volume);
+        volume->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Left);
+        const auto percent = qRound(volume->property("value").toReal() * 100);
+        QCOMPARE(volume->property("readout").toString(), QString::number(percent) + "%");
+        QVERIFY2(warnings.isEmpty(), qPrintable(errors(warnings)));
+    }
+
     void pressingEnterSearchesTheNewestTextBeforePlaying()
     {
         QVERIFY(seedLibrary()); QQmlApplicationEngine engine;

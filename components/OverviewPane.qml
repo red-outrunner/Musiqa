@@ -8,9 +8,67 @@ ColumnLayout {
     required property var controller
     readonly property var library: controller.libraryBackend
     readonly property var currentTrack: controller.currentTrack
+    signal addFiles()
+    signal addFolder()
     spacing: Theme.gap(24)
 
+    Rectangle {
+        visible: !root.library.trackCount
+        Layout.fillWidth: true
+        implicitHeight: welcome.implicitHeight + Theme.gap(54)
+        radius: Theme.dp(16)
+        border.color: Theme.border
+        gradient: Gradient {
+            GradientStop { position: 0; color: Theme.nowPlayingTop }
+            GradientStop { position: 1; color: Theme.surface }
+        }
+        ColumnLayout {
+            id: welcome
+            anchors.centerIn: parent
+            width: parent.width - Theme.gap(44)
+            spacing: Theme.gap(12)
+            Icon {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Theme.dp(40); Layout.preferredHeight: Theme.dp(40)
+                name: "music"; color: Theme.accent
+            }
+            Label {
+                Layout.fillWidth: true
+                text: root.library.scanning ? "Looking for music…" : "Add music to your library"
+                font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(21); font.bold: true
+                color: Theme.text; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
+            }
+            Label {
+                Layout.fillWidth: true
+                text: root.library.scanning ? root.library.scanStatus : "Choose a folder or select individual songs. Your files stay where they are."
+                color: Theme.secondary; font: Theme.controlFont
+                wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
+            }
+            GridLayout {
+                visible: !root.library.scanning
+                Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: false
+                Layout.topMargin: Theme.gap(8)
+                columns: welcome.width > folderButton.implicitWidth + filesButton.implicitWidth + columnSpacing ? 2 : 1
+                columnSpacing: Theme.gap(12); rowSpacing: Theme.gap(10)
+                ActionButton {
+                    id: folderButton; objectName: "welcomeAddFolder"
+                    Layout.fillWidth: true
+                    symbol: "folder"; text: "Add folder"
+                    onClicked: root.addFolder()
+                }
+                ActionButton {
+                    id: filesButton; objectName: "welcomeAddFiles"
+                    Layout.fillWidth: true
+                    symbol: "plus"; text: "Add files"; primary: false
+                    onClicked: root.addFiles()
+                }
+            }
+        }
+    }
+
     GridLayout {
+        visible: root.library.trackCount > 0
         Layout.fillWidth: true
         readonly property real cardWidth: Math.max(Theme.dp(150), Theme.textPixels * 9)
         columns: width >= cardWidth * 4 + columnSpacing * 3 ? 4 : width >= cardWidth * 2 + columnSpacing ? 2 : 1
@@ -25,6 +83,8 @@ ColumnLayout {
             ]
             delegate: Button {
                 id: summaryCard
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
                 required property var modelData
                 objectName: "overview" + modelData.name
                 Layout.fillWidth: true
@@ -32,7 +92,7 @@ ColumnLayout {
                 padding: Theme.gap(16)
                 Accessible.name: modelData.count + " " + modelData.name + ", open collection"
                 onClicked: root.controller.navigate(modelData.name)
-                background: Rectangle { color: summaryCard.hovered ? Theme.hover : Theme.surface; radius: Theme.dp(10); border.color: Theme.border }
+                background: Rectangle { color: summaryCard.hovered ? Theme.hover : Theme.surface; radius: Theme.dp(10); border.color: summaryCard.visualFocus ? Theme.accent : Theme.border; border.width: summaryCard.visualFocus ? 2 : 1 }
                 contentItem: ColumnLayout {
                     spacing: Theme.gap(8)
                     RowLayout {
@@ -60,6 +120,8 @@ ColumnLayout {
             spacing: Theme.gap(12)
             Button {
                 objectName: "overviewNowPlaying"
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
                 Layout.preferredWidth: Theme.dp(56); Layout.preferredHeight: Theme.dp(56)
                 padding: 0
                 Accessible.name: "Open Now Playing"
@@ -83,6 +145,7 @@ ColumnLayout {
     }
 
     ColumnLayout {
+        visible: root.library.trackCount > 0
         Layout.fillWidth: true
         spacing: Theme.gap(12)
         Label { text: "Listen"; color: Theme.text; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(17); font.bold: true }
@@ -129,9 +192,16 @@ ColumnLayout {
                     required property var modelData
                     required property int index
                     objectName: "overviewAlbum" + index
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Open " + modelData.name
+                    Accessible.onPressAction: openAlbum()
+                    function openAlbum() { root.controller.openCollection("Albums", modelData); }
+                    Keys.onReturnPressed: openAlbum()
+                    Keys.onEnterPressed: openAlbum()
                     Layout.fillWidth: true
                     implicitHeight: Math.max(Theme.dp(88), albumDetails.implicitHeight + Theme.gap(24))
-                    Rectangle { anchors.fill: parent; color: albumMouse.containsMouse ? Theme.hover : Theme.surface; radius: Theme.dp(10); border.color: Theme.border }
+                    Rectangle { anchors.fill: parent; color: albumMouse.containsMouse ? Theme.hover : Theme.surface; radius: Theme.dp(10); border.color: albumCard.activeFocus ? Theme.accent : Theme.border; border.width: albumCard.activeFocus ? 2 : 1 }
                     MouseArea {
                         id: albumMouse
                         anchors.fill: parent
@@ -140,7 +210,7 @@ ColumnLayout {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onClicked: function(mouse) {
                             if (mouse.button === Qt.RightButton) root.controller.openGroupMenu(albumCard.modelData, "album", albumCard, mouse);
-                            else root.controller.openCollection("Albums", albumCard.modelData);
+                            else albumCard.openAlbum();
                         }
                     }
                     RowLayout {
@@ -159,12 +229,5 @@ ColumnLayout {
                 }
             }
         }
-    }
-
-    Text {
-        visible: root.library.trackCount === 0
-        Layout.fillWidth: true
-        text: "Add music files or a folder to start your library."
-        color: Theme.muted; font: Theme.controlFont; wrapMode: Text.WordWrap
     }
 }
