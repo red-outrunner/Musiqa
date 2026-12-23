@@ -10,6 +10,7 @@ Rectangle {
     readonly property var library: controller.libraryBackend
     readonly property var track: controller.currentTrack
     readonly property bool stacked: width < Theme.dp(1100)
+    function focusCover() { coverButton.forceActiveFocus(Qt.TabFocusReason); }
     signal transitionsRequested()
     signal sleepRequested()
     implicitHeight: Math.max(Theme.dp(104), footerGrid.implicitHeight + Theme.gap(24))
@@ -30,6 +31,7 @@ Rectangle {
             Layout.preferredWidth: Math.min(Theme.dp(300), root.width * 0.4)
             spacing: Theme.gap(10)
             Button {
+                id: coverButton
                 objectName: "nowPlayingCoverButton"
                 Keys.onReturnPressed: clicked()
                 Keys.onEnterPressed: clicked()
@@ -44,8 +46,8 @@ Rectangle {
                 Accessible.name: "Open now playing"
                 ToolTip.visible: hovered && enabled; ToolTip.text: "Open now playing"
                 background: Item {}
-                contentItem: CoverArt { radius: Theme.dp(7); artwork: root.track ? root.track.artwork : ""; artStyle: root.track ? root.track.artStyle : 0; opacity: root.track ? 1 : 0.65 }
-                onClicked: root.controller.toggleNowPlaying()
+                contentItem: CoverArt { radius: Theme.dp(7); albumName: Theme.coverName(root.track); artwork: root.track ? root.track.artwork : ""; artStyle: root.track ? root.track.artStyle : 0; opacity: root.track ? 1 : 0.65 }
+                onClicked: root.controller.toggleNowPlaying(visualFocus)
             }
             ColumnLayout {
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -137,11 +139,13 @@ Rectangle {
             PlaybackSlider {
                 id: progress
                 objectName: "progressSlider"
+                waveform: root.player.waveformEnabled ? root.player.waveform : null
+                verticalPadding: 1
                 Layout.fillWidth: true; Layout.minimumWidth: Theme.dp(60)
                 to: Math.max(1, root.player.duration)
                 value: root.visible && root.controller.uiActive ? root.player.position : 0
                 enabled: !!root.track && root.player.seekable
-                onMoved: root.controller.seekPlayback(value)
+                onValueRequested: target => root.controller.seekPlayback(target)
                 Accessible.name: "Song position"
             }
             Text {
@@ -190,7 +194,7 @@ Rectangle {
                 volumeControl: true
                 muted: root.controller.muted
                 value: root.library.volume
-                onMoved: { root.library.volume = value; root.controller.muted = false; }
+                onValueRequested: target => { root.library.volume = target; root.controller.muted = false; }
             }
             Item { Layout.fillWidth: root.stacked }
         }

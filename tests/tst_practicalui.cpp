@@ -2,6 +2,7 @@
 #include "artworkcache.h"
 #include "displaysettings.h"
 #include "playbackengine.h"
+#include "waveform.h"
 #include "sharing.h"
 #include "tracklibrary.h"
 #include "librarymaintenance.h"
@@ -162,6 +163,120 @@ private slots:
         qmlRegisterUncreatableType<LibraryViewModel>("MusicPlayer", 1, 0, "LibraryViewModel", "Provided by the music library");
     }
 
+    void generatedSleevesAndBlurAreDeterministic()
+    {
+        ArtworkProvider provider(std::make_shared<ArtworkMemory>());
+        const auto cover = provider.requestImage("print/Night%20Mix", nullptr, QSize(256, 256));
+        QVERIFY(!cover.isNull());
+        QCOMPARE(cover, provider.requestImage("print/Night%20Mix", nullptr, QSize(256, 256)));
+        QVERIFY(cover != provider.requestImage("print/Day%20Mix", nullptr, QSize(256, 256)));
+        const auto blur = provider.requestImage("backdrop/60/print/Night%20Mix", nullptr, {});
+        QCOMPARE(blur.size(), cover.size());
+        QVERIFY(cover != blur);
+        const auto path = m_temp.filePath("bright cover.png");
+        QVERIFY(cover.save(path));
+        const auto id = QString::fromLatin1(QUrl::toPercentEncoding(QUrl::fromLocalFile(path).toString()));
+        QCOMPARE(provider.requestImage("backdrop/60/" + id + "?revision=2", nullptr, {}), blur);
+    }
+
+    void waveformSettingControlsBothSeekBars()
+    {
+        QVERIFY(seedLibrary());
+        QQmlApplicationEngine engine; QSignalSpy warnings(&engine, &QQmlApplicationEngine::warnings);
+        auto *window = loadWindow(engine); QVERIFY2(window, qPrintable(errors(warnings)));
+        QTRY_VERIFY(window->property("sessionRestored").toBool());
+        auto *player = window->findChild<PlaybackEngine *>("player"); QVERIFY(player);
+        auto *progress = findItem(window->contentItem(), "progressSlider"); QVERIFY(progress);
+        QVERIFY(!player->waveformEnabled());
+        QVERIFY(!progress->property("waveform").value<QObject *>());
+        QVERIFY(QMetaObject::invokeMethod(window, "openDisplaySettings"));
+        QTRY_VERIFY(findItem(window->contentItem(), "waveformEnabledCheckBox"));
+        auto *toggle = revealSetting(window, "waveformEnabledCheckBox"); QVERIFY(toggle);
+        QVERIFY(!toggle->property("checked").toBool());
+        QVERIFY(click(window, "waveformEnabledCheckBox"));
+        QTRY_VERIFY(player->waveformEnabled());
+        QCOMPARE(progress->property("waveform").value<QObject *>(), player->waveform());
+        QVERIFY(click(window, "closeSettingsButton"));
+        auto *library = window->findChild<TrackListModel *>("library"); QVERIFY(library);
+        window->setProperty("currentUrl", library->songs()->get(0).value("fileUrl"));
+        window->setProperty("nowPlayingOpen", true);
+        QTRY_VERIFY(findItem(window->contentItem(), "nowPlayingSeekSlider"));
+        auto *seek = findItem(window->contentItem(), "nowPlayingSeekSlider");
+        QCOMPARE(seek->property("waveform").value<QObject *>(), player->waveform());
+        QVERIFY(QMetaObject::invokeMethod(window, "openDisplaySettings"));
+        QTRY_VERIFY(revealSetting(window, "waveformEnabledCheckBox"));
+        QVERIFY(click(window, "waveformEnabledCheckBox"));
+        QTRY_VERIFY(!player->waveformEnabled());
+        QVERIFY(!seek->property("waveform").value<QObject *>());
+        QVERIFY(!progress->property("waveform").value<QObject *>());
+        QVERIFY(!findItem(window->contentItem(), "buildWaveform")->isVisible());
+        QVERIFY2(warnings.isEmpty(), qPrintable(errors(warnings)));
+    }
+
+    void adaptiveTableAndGalleryShareSongsAndSelection()
+    {
+        QVERIFY(seedLibrary());
+        Waveform waveform;
+        QQmlApplicationEngine engine; QSignalSpy warnings(&engine, &QQmlApplicationEngine::warnings);
+        auto *window = loadWindow(engine); QVERIFY2(window, qPrintable(errors(warnings)));
+        auto *library = window->findChild<TrackListModel *>("library"); QVERIFY(library);
+        auto *display = window->property("displayPreferences").value<DisplaySettings *>(); QVERIFY(display);
+        QTRY_VERIFY(window->property("sessionRestored").toBool());
+        QVERIFY(click(window, "navSongs"));
+        QTRY_VERIFY(findItem(window->contentItem(), "songRow0"));
+        auto *list = findItem(window->contentItem(), "songList"); QVERIFY(list);
+        for (int width : {720, 960, 1320}) {
+            window->resize(width, 700);
+            for (double scale : {1.0, 1.5}) {
+                display->setTextScale(scale);
+                QTest::qWait(50);
+                QVERIFY(list->width() > 0);
+                QVERIFY(list->property("contentWidth").toReal() <= list->width() + 0.1);
+            }
+        }
+        display->reset(); window->resize(1050, 800);
+        display->setDensity("gallery");
+        QTRY_VERIFY(findItem(window->contentItem(), "gallerySong0"));
+        QVERIFY(!list->isVisible());
+        QTest::qWait(250);
+        window->grabWindow().save(QCoreApplication::applicationDirPath() + "/musica-gallery.png");
+        QVERIFY(click(window, "gallerySelect0"));
+        QTRY_COMPARE(window->property("selectedCount").toInt(), 1);
+        display->setDensity("comfortable");
+        QTRY_VERIFY(findItem(window->contentItem(), "songRow0"));
+        QCOMPARE(window->property("selectedCount").toInt(), 1);
+        window->setProperty("currentUrl", library->songs()->get(0).value("fileUrl"));
+        window->setProperty("nowPlayingOpen", true);
+        QTRY_VERIFY(findItem(window->contentItem(), "nowPlayingPane"));
+        auto *pane = findItem(window->contentItem(), "nowPlayingPane");
+        auto *backdrop = findItem(pane, "artworkBackdrop"); QVERIFY(backdrop);
+        QTRY_COMPARE(backdrop->property("status").toInt(), 1); // Image.Ready
+        QByteArray levels(Waveform::bins, 0);
+        for (int i = 0; i < levels.size(); ++i)
+            levels[i] = char(40 + i % 27 + (i / 43 * 29) % 95);
+        waveform.update(library->songs()->get(0).value("fileUrl").toUrl(), 120000, levels);
+        pane->setProperty("waveform", QVariant::fromValue<QObject *>(&waveform));
+        auto *seek = findItem(pane, "nowPlayingSeekSlider"); QVERIFY(seek);
+        QTRY_COMPARE(seek->property("samples").toList().size(), Waveform::bins);
+        QTest::qWait(400);
+        window->grabWindow().save(QCoreApplication::applicationDirPath() + "/musica-backdrop.png");
+        display->setArtworkBackground(false);
+        QTRY_VERIFY(!backdrop->isVisible());
+        window->setProperty("nowPlayingOpen", false);
+        QTest::qWait(250);
+        QVERIFY(QMetaObject::invokeMethod(window, "openDisplaySettings"));
+        QTRY_VERIFY(findItem(window->contentItem(), "customAccentInput"));
+        QVERIFY(revealSetting(window, "accentSwatch#fd91b9"));
+        QVERIFY(click(window, "accentSwatch#fd91b9"));
+        QTRY_COMPARE(display->customAccent(), QString("#fd91b9"));
+        QVERIFY(click(window, "artworkBackgroundCheck"));
+        QTRY_VERIFY(display->artworkBackground());
+        QVERIFY(click(window, "artworkBlurSlider"));
+        QTRY_COMPARE(display->artworkBlur(), 50);
+        QVERIFY(click(window, "closeSettingsButton"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(errors(warnings)));
+    }
+
     void foldersAndPinnedAlbumNavigateAndPersist()
     {
         QVERIFY(seedLibrary()); QString pinnedAlbum;
@@ -174,7 +289,25 @@ private slots:
             QTRY_VERIFY(findItem(window->contentItem(), "folderEntry0"));
             QVERIFY(click(window, "folderEntry0")); QCOMPARE(window->property("folderPath").toString(), m_musicRoot);
             QCOMPARE(library->songs()->count(), 2); QCOMPARE(window->property("collectionKind").toString(), QString("folder"));
-            QVERIFY(click(window, "folderEntry0")); QCOMPARE(window->property("folderPath").toString(), m_musicRoot + "/Artist");
+            auto *order = findItem(window->contentItem(), "folderPlayOrder");
+            QVERIFY(order && order->isVisible());
+            const auto second = QUrl::fromLocalFile(m_musicRoot + "/Other/Second.wav").toString();
+            library->observeAudiblePlayback("folder", second, 0, 1000, true, false, 0);
+            library->observeAudiblePlayback("folder", second, 500, 1000, true, true, 500);
+            order->setProperty("currentIndex", 1);
+            const auto firstFolder = [window] {
+                auto *row = findItem(window->contentItem(), "folderEntry0");
+                if (!row) return QString();
+                const auto data = row->property("modelData");
+                const auto folder = data.metaType() == QMetaType::fromType<QJSValue>() ? data.value<QJSValue>().toVariant().toMap() : data.toMap();
+                return folder.value("name").toString();
+            };
+            QTRY_COMPARE(firstFolder(), QString("Other"));
+            order->setProperty("currentIndex", 2);
+            QTRY_COMPARE(firstFolder(), QString("Artist"));
+            findItem(window->contentItem(), "folderEntry0")->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(window->property("folderPath").toString(), m_musicRoot + "/Artist");
             QCOMPARE(library->songs()->count(), 1); QVERIFY(click(window, "folderUpButton"));
             QCOMPARE(window->property("folderPath").toString(), m_musicRoot); QVERIFY(click(window, "folderUpButton"));
             QVERIFY(window->property("folderPath").toString().isEmpty());
@@ -224,6 +357,10 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!window->property("queueOpen").toBool());
 
+        QVERIFY(click(window, "queueButton"));
+        QVERIFY(click(window, "closeQueue0"));
+        QTRY_VERIFY(!window->property("queueOpen").toBool());
+        QCOMPARE(window->findChild<TrackListModel *>("library")->savedQueues().size(), 1);
         auto *volume = findItem(window->contentItem(), "volumeSlider"); QVERIFY(volume);
         volume->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(window, Qt::Key_Left);
@@ -381,7 +518,24 @@ private slots:
         QCOMPARE(model->data(model->index(1, 0), role).toString(), QString("Now playing"));
         QCOMPARE(model->data(model->index(2, 0), role).toString(), QString("Up next"));
         window->grabWindow().save(QCoreApplication::applicationDirPath() + "/musica-queue-tabs.png");
-        QVERIFY(click(window, "queueTab0")); QVERIFY(library->activeQueueId() == library->savedQueues()[0].toMap().value("id").toString());
+        const auto originalWidth = findItem(window->contentItem(), "queueTab0")->width();
+        const auto originalActive = library->activeQueueId();
+        const auto removed = library->savedQueues().at(1).toMap().value("id").toString();
+        QVERIFY(click(window, "closeQueue1"));
+        auto *confirm = window->findChild<QObject *>("deleteSavedQueueDialog");
+        QVERIFY(confirm && confirm->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(confirm, "reject"));
+        QCOMPARE(library->savedQueues().size(), 4);
+        QVERIFY(click(window, "closeQueue1"));
+        QVERIFY(QMetaObject::invokeMethod(confirm, "accept"));
+        QTRY_COMPARE(library->savedQueues().size(), 3);
+        QCOMPARE(library->activeQueueId(), originalActive);
+        for (const auto &queue : library->savedQueues()) QVERIFY(queue.toMap().value("id").toString() != removed);
+        // The three remaining tabs are laid out on the next Qt Quick polish.
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QTRY_VERIFY(findItem(window->contentItem(), "queueTab0") && findItem(window->contentItem(), "queueTab0")->width() > originalWidth);
+        QVERIFY(click(window, "queueTab0"));
+        QTRY_COMPARE(library->activeQueueId(), library->savedQueues()[0].toMap().value("id").toString());
         window->setProperty("queueOpen", false);
         QVERIFY(QMetaObject::invokeMethod(window, "savePagePreferences"));
         QCOMPARE(library->savedViewState().value("artworkSize").toInt(), 150);
@@ -914,6 +1068,53 @@ private slots:
         QVERIFY(click(window, "undoActionButton")); QCOMPARE(window->property("queueCount").toInt(), 0);
         QVERIFY(window->property("currentUrl").toString().isEmpty()); QVERIFY(player->source().isEmpty());
         QVERIFY(player->playbackState() != QMediaPlayer::PlayingState); QCOMPARE(warnings.size(), 0);
+    }
+
+    void smartPlaylistKeepsScrollWhenPlayCountsChange()
+    {
+        QVERIFY(seedLibrary());
+        QSettings settings;
+        const auto base = settings.value("library/snapshot").toList().first().toMap();
+        QVariantList tracks;
+        QVariantMap counts;
+        for (int i = 0; i < 80; ++i) {
+            auto track = base;
+            const auto name = QString("Song %1").arg(i, 2, 10, QLatin1Char('0'));
+            const auto path = m_musicRoot + "/" + name + ".wav";
+            QVERIFY(writeWave(path));
+            const auto url = QUrl::fromLocalFile(path).toString();
+            track["title"] = name; track["fileUrl"] = url; tracks.append(track);
+            counts[url] = 1 + i % 4;
+        }
+        settings.setValue("library/snapshot", tracks);
+        settings.setValue("library/playCounts", counts);
+        settings.sync();
+        QQmlApplicationEngine engine; QSignalSpy warnings(&engine, &QQmlApplicationEngine::warnings);
+        auto *window = loadWindow(engine); QVERIFY2(window, qPrintable(errors(warnings)));
+        auto *library = window->findChild<TrackListModel *>("library"); QVERIFY(library);
+        QTRY_VERIFY(window->property("sessionRestored").toBool());
+        window->resize(1120, 760);
+        QVERIFY(click(window, "navSmart playlists"));
+        auto *order = findItem(window->contentItem(), "smartPlayOrder"); QVERIFY(order);
+        order->setProperty("currentIndex", 1);
+        QTRY_VERIFY(findItem(window->contentItem(), "smartPlaylist2"));
+        auto *rare = findItem(window->contentItem(), "smartPlaylist2");
+        rare->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Enter);
+        QTRY_COMPARE(window->property("sortBy").toString(), QString("Rare"));
+        QTRY_COMPARE(library->songs()->count(), 80);
+        auto *list = findItem(window->contentItem(), "songList"); QVERIFY(list);
+        QTest::qWait(100);
+        QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtEnd"));
+        QTRY_VERIFY(list->property("contentY").toReal() > 1000);
+        const auto last = library->songs()->get(79).value("fileUrl").toString();
+        library->observeAudiblePlayback("rare", last, 0, 1000, true, false, 0);
+        library->observeAudiblePlayback("rare", last, 500, 1000, true, true, 500);
+        QTRY_COMPARE(library->songs()->count(), 79);
+        QTest::qWait(500);
+        const auto offset = list->property("contentY").toReal() - list->property("originY").toReal();
+        QVERIFY(offset + list->height() >= list->property("contentHeight").toReal() - 1);
+        QVERIFY2(warnings.isEmpty(), qPrintable(errors(warnings)));
     }
 
     void customSmartPlaylistEditorCombinesRules()

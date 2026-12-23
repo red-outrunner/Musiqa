@@ -79,9 +79,26 @@ Dialog {
                 onToggled: Theme.preferences.artworkColors = checked
                 font: Theme.controlFont
             }
-            Text { text: "Songs without artwork use the selected theme’s accent."; color: Theme.secondary; wrapMode: Text.WordWrap; font: Theme.controlFont; Layout.fillWidth: true }
+            AppearanceControls { Layout.fillWidth: true }
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
-            Label { id: playbackSection; text: "Playback · keyboard seeking"; color: Theme.text; font: Qt.font({family: Theme.preferences.fontFamily, pointSize: Theme.pointSize, bold: true}) }
+            Label { id: playbackSection; text: "Playback"; color: Theme.text; font: Qt.font({family: Theme.preferences.fontFamily, pointSize: Theme.pointSize, bold: true}) }
+            CheckBox {
+                objectName: "waveformEnabledCheckBox"
+                text: "Show waveforms on playback bars"
+                checked: !!root.controller && root.controller.playbackBackend.waveformEnabled
+                onToggled: root.controller.playbackBackend.waveformEnabled = checked
+                font: Theme.controlFont
+                Layout.fillWidth: true
+                contentItem: Text {
+                    text: parent.text; font: parent.font; color: Theme.text
+                    wrapMode: Text.WordWrap; leftPadding: parent.indicator.width + parent.spacing
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+            Text {
+                text: "Waveforms build as you listen. Turning this off stops waveform analysis and restores the plain progress bar."
+                color: Theme.muted; wrapMode: Text.WordWrap; font: Theme.controlFont; Layout.fillWidth: true
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Text { text: "Left / Right seek step"; color: Theme.secondary; font: Theme.controlFont; Layout.fillWidth: true; wrapMode: Text.WordWrap }
@@ -167,9 +184,9 @@ Dialog {
             ComboBox {
                 objectName: "displayDensityBox"
                 Layout.fillWidth: true
-                model: ["Automatic", "Compact", "Comfortable"]
-                currentIndex: ["automatic", "compact", "comfortable"].indexOf(Theme.preferences.density)
-                onActivated: Theme.preferences.density = ["automatic", "compact", "comfortable"][currentIndex]
+                model: ["Automatic", "Compact", "Comfortable", "Gallery"]
+                currentIndex: ["automatic", "compact", "comfortable", "gallery"].indexOf(Theme.preferences.density)
+                onActivated: Theme.preferences.density = ["automatic", "compact", "comfortable", "gallery"][currentIndex]
                 Accessible.name: "Layout density"
                 font: Theme.controlFont
             }
@@ -177,6 +194,7 @@ Dialog {
                 Layout.fillWidth: true
                 text: Theme.preferences.density === "automatic" ? "Fits the available window space automatically."
                     : Theme.preferences.density === "compact" ? "Less spacing and shorter rows, with the same readable text."
+                    : Theme.preferences.density === "gallery" ? "Browse songs as artwork cards. Switch back to a list to resize columns or reorder playlists."
                     : "More room around controls and library rows."
                 color: Theme.muted; wrapMode: Text.WordWrap
                 font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(11)

@@ -7,6 +7,7 @@ import "TimeFormat.js" as TimeFormat
 Rectangle {
     id: root
     property var track: null
+    property var waveform: null
     property bool playing: false
     property bool shuffled: false
     property int repeatMode: 0
@@ -18,6 +19,7 @@ Rectangle {
     property bool fullscreen: false
     property bool queueOpen: false
     property alias queueButtonItem: nowPlayingQueueControl
+    function focusPlayback() { playPause.forceActiveFocus(Qt.TabFocusReason); }
     signal fullscreenRequested
     signal shareSongRequested
     signal shareScreenshotRequested
@@ -52,6 +54,37 @@ Rectangle {
         GradientStop {
             position: 1
             color: Theme.background
+        }
+    }
+    Image {
+        id: backdrop
+        objectName: "artworkBackdrop"
+        anchors.fill: parent
+        visible: Theme.preferences.artworkBackground && !Theme.preferences.highContrast && !!root.track
+        source: {
+            const revision = Theme.cache.revision;
+            if (!visible) return "";
+            const name = Theme.coverName(root.track);
+            if (!root.track.artwork && !name) return "";
+            const cover = root.track.artwork ? encodeURIComponent(root.track.artwork) + "?revision=" + revision
+                                             : "print/" + encodeURIComponent(name);
+            return "image://artwork/backdrop/" + Theme.preferences.artworkBlur + "/" + cover;
+        }
+        asynchronous: true
+        cache: false
+        fillMode: Image.PreserveAspectCrop
+        clip: true
+        opacity: status === Image.Ready ? (Theme.light ? 0.25 : 0.32) : 0
+        Behavior on opacity { enabled: !Theme.preferences.reduceEffects; NumberAnimation { duration: 220 } }
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: backdrop.visible
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.05) }
+            GradientStop { position: 0.65; color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.68) }
+            GradientStop { position: 1; color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.82) }
         }
     }
     // A painted Rectangle doesn't consume input. Keep this behind the visible
@@ -150,7 +183,7 @@ Rectangle {
             Layout.preferredWidth: Math.min(Theme.dp(430), root.width * 0.36, Math.max(Theme.dp(110), root.height - Theme.dp(160)))
             Layout.preferredHeight: Layout.preferredWidth
             Layout.alignment: Qt.AlignVCenter
-            artwork: root.track ? root.track.artwork : ""
+            albumName: Theme.coverName(root.track); artwork: root.track ? root.track.artwork : ""
             artStyle: root.track ? root.track.artStyle : 0
             radius: Theme.dp(14)
         }
@@ -160,7 +193,7 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             spacing: Theme.gap(root.height < Theme.dp(600) ? 8 : 17)
             Text {
-                text: root.track ? root.track.format + "  ·  LOCAL AUDIO" : "LOCAL AUDIO"
+                text: root.track && root.track.format ? root.track.format + "  ·  LOCAL AUDIO" : "LOCAL AUDIO"
                 color: Theme.muted
                 font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(9)
                 font.letterSpacing: 1.6
@@ -218,6 +251,8 @@ Rectangle {
             }
             Button {
                 id: albumLink
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
                 objectName: "nowPlayingAlbumLink"
                 Layout.fillWidth: true
                 padding: Theme.gap(0)
@@ -228,7 +263,7 @@ Rectangle {
                     text: root.track ? "From  " + root.track.album : ""
                     color: albumLink.hovered ? Theme.secondary : Theme.muted
                     font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12)
-                    font.underline: albumLink.hovered
+                    font.underline: albumLink.hovered || albumLink.visualFocus
                     elide: Text.ElideRight
                 }
                 background: Item {}
@@ -244,16 +279,28 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.topMargin: root.height < 600 ? 1 : 12
                 spacing: Theme.gap(1)
-                PlaybackSlider {
-                    id: seekSlider
-                    objectName: "nowPlayingSeekSlider"
+                RowLayout {
                     Layout.fillWidth: true
-                    to: Math.max(1, root.duration)
-                    value: root.position
-                    enabled: root.seekable
-                    Keys.onLeftPressed: root.seekRequested(Math.max(0, value - Theme.preferences.seekSeconds * 1000))
-                    Keys.onRightPressed: root.seekRequested(Math.min(to, value + Theme.preferences.seekSeconds * 1000))
-                    onMoved: root.seekRequested(value)
+                    spacing: Theme.gap(6)
+                    IconButton {
+                        objectName: "buildWaveform"
+                        visible: !!root.waveform && root.waveform.available && !root.waveform.complete
+                        symbol: root.waveform && root.waveform.scanning ? "close" : "waveform"
+                        label: root.waveform && root.waveform.scanning ? "Cancel waveform analysis" : "Build full waveform for this song"
+                        onClicked: root.waveform.scanning ? root.waveform.cancel() : root.waveform.generate()
+                    }
+                    PlaybackSlider {
+                        id: seekSlider
+                        waveform: root.waveform
+                        verticalPadding: 1
+                        Layout.preferredHeight: Theme.controlHeight(40)
+                        objectName: "nowPlayingSeekSlider"
+                        Layout.fillWidth: true
+                        to: Math.max(1, root.duration)
+                        value: root.position
+                        enabled: root.seekable
+                        onValueRequested: target => root.seekRequested(target)
+                    }
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -289,6 +336,7 @@ Rectangle {
                     enabled: !!root.track
                 }
                 IconButton {
+                    id: playPause
                     objectName: "nowPlayingPlayPauseButton"
                     symbol: root.playing ? "pause" : "play"
                     label: root.playing ? "Pause" : "Play"
@@ -343,7 +391,7 @@ Rectangle {
                     volumeControl: true
                     muted: root.muted
                     value: root.volume
-                    onMoved: root.volumeRequested(value)
+                    onValueRequested: target => root.volumeRequested(target)
                 }
             }
         }

@@ -18,8 +18,8 @@ Button {
     background: Rectangle {
         radius: Theme.dp(21)
         color: root.primary ? (root.down ? Qt.darker(Theme.accent, 1.12) : root.hovered ? Qt.lighter(Theme.accent, 1.08) : Theme.accent) : (root.hovered ? Theme.hover : "transparent")
-        border.width: root.primary && !root.visualFocus ? 0 : 1
-        border.color: root.visualFocus ? Theme.accent : Theme.border
+        border.width: root.visualFocus ? 2 : root.primary ? 0 : 1
+        border.color: root.visualFocus ? (root.primary ? Theme.text : Theme.accent) : Theme.border
         Behavior on color {
             ColorAnimation {
                 duration: Theme.preferences.reduceEffects ? 0 : 120

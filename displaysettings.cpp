@@ -52,6 +52,10 @@ void DisplaySettings::initialize()
     m_shortcuts = m_settings.value("keyboard/shortcuts").toMap();
     const auto theme = m_settings.value("appearance/theme", "dark").toString();
     if (isKnownTheme(theme)) m_theme = theme;
+    const auto accent = m_settings.value("appearance/customAccent").toString();
+    if (accent.size() == 7 && accent.startsWith('#') && QColor(accent).isValid()) m_customAccent = accent;
+    m_artworkBlur = qBound(0, m_settings.value("appearance/artworkBlur", 60).toInt(), 100);
+    m_artworkBackground = m_settings.value("appearance/artworkBackground", true).toBool();
     m_artworkColors = m_settings.value("appearance/artworkColors", false).toBool();
     m_seekSeconds = qBound(5, m_settings.value("playback/seekSeconds", 10).toInt(), 30);
     m_splitArtists = m_settings.value("library/splitArtists", false).toBool();
@@ -65,7 +69,7 @@ void DisplaySettings::initialize()
         else analyzeArtwork();
     });
     const auto density = m_settings.value("view/density", "automatic").toString();
-    if (QStringList{"automatic", "compact", "comfortable"}.contains(density)) m_density = density;
+    if (QStringList{"automatic", "compact", "comfortable", "gallery"}.contains(density)) m_density = density;
     const auto scale = m_settings.value("view/textScale", 1).toDouble();
     if (std::isfinite(scale)) m_textScale = qBound(1.0, scale, 2.0);
     m_font = QGuiApplication::font();
@@ -118,7 +122,7 @@ bool DisplaySettings::eventFilter(QObject *object, QEvent *event)
 
 void DisplaySettings::setDensity(const QString &density)
 {
-    if (density == m_density || !QStringList{"automatic", "compact", "comfortable"}.contains(density)) return;
+    if (density == m_density || !QStringList{"automatic", "compact", "comfortable", "gallery"}.contains(density)) return;
     m_density = density; m_saveTimer.start(); emit preferencesChanged();
 }
 void DisplaySettings::setTextScale(qreal scale)
@@ -145,6 +149,10 @@ void DisplaySettings::importPreferences(const QVariantMap &values)
     setDensity(values.value("view/density", "automatic").toString());
     setTextScale(values.value("view/textScale", 1).toDouble());
     setTheme(values.value("appearance/theme", "dark").toString());
+    setCustomAccent({});
+    setCustomAccent(values.value("appearance/customAccent").toString());
+    setArtworkBlur(values.value("appearance/artworkBlur", 60).toInt());
+    setArtworkBackground(values.value("appearance/artworkBackground", true).toBool());
     setArtworkColors(values.value("appearance/artworkColors", false).toBool());
     setSeekSeconds(values.value("playback/seekSeconds", 10).toInt());
     setSplitArtists(values.value("library/splitArtists", false).toBool());
@@ -165,6 +173,9 @@ void DisplaySettings::save()
     m_settings.setValue("view/density", m_density);
     m_settings.setValue("view/textScale", m_textScale);
     m_settings.setValue("appearance/theme", m_theme);
+    m_settings.setValue("appearance/customAccent", m_customAccent);
+    m_settings.setValue("appearance/artworkBlur", m_artworkBlur);
+    m_settings.setValue("appearance/artworkBackground", m_artworkBackground);
     m_settings.setValue("appearance/artworkColors", m_artworkColors);
     m_settings.setValue("playback/seekSeconds", m_seekSeconds);
     m_settings.setValue("library/splitArtists", m_splitArtists);
@@ -212,9 +223,41 @@ void DisplaySettings::setArtistSeparators(const QString &separators)
     if (normalized == m_artistSeparators) return;
     m_artistSeparators = normalized; m_saveTimer.start(); emit artistSettingsChanged();
 }
+void DisplaySettings::setCustomAccent(const QString &input)
+{
+    const auto value = input.trimmed().toLower();
+    if (!value.isEmpty() && (value.size() != 7 || !value.startsWith('#') || !QColor(value).isValid())) return;
+    if (m_customAccent == value) return;
+    m_customAccent = value; m_saveTimer.start(); emit appearanceChanged();
+}
+void DisplaySettings::setArtworkBlur(int value)
+{
+    value = qBound(0, value, 100);
+    if (value == m_artworkBlur) return;
+    m_artworkBlur = value; m_saveTimer.start(); emit backgroundChanged();
+}
+void DisplaySettings::setArtworkBackground(bool enabled)
+{
+    if (m_artworkBackground == enabled) return;
+    m_artworkBackground = enabled; m_saveTimer.start(); emit backgroundChanged();
+}
+
 QColor DisplaySettings::accentColor() const
 {
     if (!m_artworkColors || !m_artworkAccent.isValid()) {
+        if (!m_customAccent.isEmpty()) {
+            // Preserve the chosen hue while keeping links readable on both palettes.
+            const bool light = m_theme == "light" || m_theme == "boho";
+            auto color = QColor(m_customAccent);
+            const auto linear = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+            for (int pass = 0; pass < 32; ++pass) {
+                const auto luminance = 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+                if (light ? luminance <= 0.13 : luminance >= 0.33) break;
+                color = QColor::fromRgbF(color.redF() * 0.9 + (light ? 0 : 0.1),
+                    color.greenF() * 0.9 + (light ? 0 : 0.1), color.blueF() * 0.9 + (light ? 0 : 0.1));
+            }
+            return color;
+        }
         if (m_theme == "boho") return QColor("#91432d");
         if (m_theme == "indigo") return QColor("#b7a9ff");
         return m_theme == "light" ? QColor("#006c67") : QColor("#52d6cd");

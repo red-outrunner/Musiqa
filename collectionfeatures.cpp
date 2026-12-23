@@ -119,8 +119,15 @@ QVariantList TrackListModel::customSmartPlaylists() const
     for (const auto &entry : savedSmart(m_settings)) {
         auto item = entry.toMap(); const auto rules = item.value("rules").toMap();
         int count = 0;
-        if (m_database && m_database->valid()) count = m_database->customSmartCount(rules);
-        else for (const auto &track : m_tracks) count += CollectionRules::matches(track.toMap(), rules);
+        qint64 plays = 0;
+        if (m_database && m_database->valid()) {
+            const auto summary = m_database->customSmartSummary(rules);
+            count = summary.value("count").toInt(); plays = summary.value("playCount").toLongLong();
+        } else for (const auto &track : m_tracks) {
+            if (!CollectionRules::matches(track.toMap(), rules)) continue;
+            ++count; plays += track.toMap().value("playCount").toLongLong();
+        }
+        item["playCount"] = plays;
         item["count"] = count; item["trackCount"] = count; item["description"] = CollectionRules::description(rules); item["icon"] = "smart";
         result.append(item);
     }
@@ -233,6 +240,7 @@ QVariantMap TrackListModel::folderBrowser(const QString &input) const
             const auto track = entry.toMap();
             if (!CollectionRules::inFolder(QFileInfo(QUrl(track.value("fileUrl").toString()).toLocalFile()).absolutePath(), folder)) continue;
             group["trackCount"] = group.value("trackCount").toInt() + 1;
+            group["playCount"] = group.value("playCount").toLongLong() + track.value("playCount").toLongLong();
             group["duration"] = group.value("duration").toLongLong() + track.value("duration").toLongLong();
             group["addedAt"] = qMax(group.value("addedAt").toLongLong(), track.value("addedAt").toLongLong());
         }

@@ -63,6 +63,7 @@ Item {
             sortDescending: '<path d="M5 5v14m-3-3 3 3 3-3M12 6h10M12 12h7M12 18h4"/>',
             grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
             more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+            waveform: '<path d="M2 10v4m4-8v12m4-16v20m4-14v8m4-11v14m4-9v4"/>',
             played: '<path d="M4 20v-7M9 20V6M14 20v-9M19 20V3"/>'
         })
     implicitWidth: Theme.dp(22)

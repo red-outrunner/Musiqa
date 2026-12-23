@@ -43,7 +43,7 @@ ItemDelegate {
         CoverArt {
             visible: root.showArtwork
             Layout.preferredWidth: Theme.dp(42); Layout.preferredHeight: Theme.dp(42)
-            artwork: root.track.artwork || ""; artStyle: root.track.artStyle || 0; radius: Theme.dp(5)
+            albumName: Theme.coverName(root.track); artwork: root.track.artwork || ""; artStyle: root.track.artStyle || 0; radius: Theme.dp(5)
         }
         ColumnLayout {
             Layout.fillWidth: true; Layout.minimumWidth: 0

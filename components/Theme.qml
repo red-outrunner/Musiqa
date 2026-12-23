@@ -7,6 +7,10 @@ QtObject {
     readonly property DisplaySettings preferences: DisplaySettings { objectName: "displayPreferences" }
     readonly property var cache: ArtworkCache
     readonly property bool light: preferences.theme === "light" || preferences.theme === "boho"
+    function coverName(track) {
+        if (!track) return "";
+        return track.album && track.album !== "Unknown album" ? track.album : (track.title || track.artist || "");
+    }
     function tone(dark, teal, black, boho, indigo) {
         return ({dark, light: teal, black, boho, indigo})[preferences.theme] || dark;
     }
@@ -32,7 +36,7 @@ QtObject {
     readonly property real unitScale: Math.max(1, systemPixels / 13)
     readonly property real textPixels: systemPixels * preferences.textScale
     readonly property font controlFont: Qt.font({family: preferences.fontFamily, pointSize: root.pointSize})
-    readonly property bool compact: preferences.density === "compact" || (preferences.density === "automatic"
+    readonly property bool compact: preferences.density === "compact" || ((preferences.density === "automatic" || preferences.density === "gallery")
         && (preferences.windowWidth < dp(1100) || preferences.windowHeight < dp(760)))
     function textSize(designSize) { return pointSize * Math.max(0.9, designSize / 12); }
     function dp(value) { return Math.round(value * unitScale); }

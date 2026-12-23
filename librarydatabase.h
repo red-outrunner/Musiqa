@@ -35,7 +35,7 @@ public:
     int failedCount() const;
     QVariantMap playCounts() const;
     QVariantMap smartCounts() const;
-    int customSmartCount(const QVariantMap &rules) const;
+    QVariantMap customSmartSummary(const QVariantMap &rules) const;
     void setCustomSmartPlaylists(const QVariantList &playlists);
     QVariantMap folderSummary(const QString &path) const;
     QVariantList folderChildren(const QString &path) const;

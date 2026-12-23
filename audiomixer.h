@@ -25,6 +25,8 @@ public:
     void setInfo(const QVariantMap &info);
     void loadReplayGain(const QString &mode);
     QVariantMap replayGainInfo;
+    void setWaveformEnabled(bool enabled);
+    QByteArray waveform;
     bool append(const char *data, qint64 bytes);
     QByteArray readFrames(qint64 position, int count);
     qint64 frames() const { return m_frames; }
@@ -45,6 +47,7 @@ private:
     std::unique_ptr<QAudioDecoder> m_decoder;
     QTimer m_start;
     QByteArray m_pcm;
+    bool m_waveformEnabled = false;
     qint64 m_first = 0, m_origin = 0, m_capacity = 0, m_target = 0;
     qint64 m_discard = 0;
     qint64 m_frames = 0;

@@ -26,6 +26,9 @@ class DisplaySettings : public QObject
     Q_PROPERTY(QString density READ density WRITE setDensity NOTIFY preferencesChanged)
     Q_PROPERTY(qreal textScale READ textScale WRITE setTextScale NOTIFY preferencesChanged)
     Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY appearanceChanged)
+    Q_PROPERTY(QString customAccent READ customAccent WRITE setCustomAccent NOTIFY appearanceChanged)
+    Q_PROPERTY(int artworkBlur READ artworkBlur WRITE setArtworkBlur NOTIFY backgroundChanged)
+    Q_PROPERTY(bool artworkBackground READ artworkBackground WRITE setArtworkBackground NOTIFY backgroundChanged)
     Q_PROPERTY(bool artworkColors READ artworkColors WRITE setArtworkColors NOTIFY appearanceChanged)
     Q_PROPERTY(QColor accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int seekSeconds READ seekSeconds WRITE setSeekSeconds NOTIFY seekSecondsChanged)
@@ -62,6 +65,12 @@ public:
     void setDensity(const QString &density);
     void setTextScale(qreal scale);
     QString theme() const { return m_theme; }
+    QString customAccent() const { return m_customAccent; }
+    int artworkBlur() const { return m_artworkBlur; }
+    bool artworkBackground() const { return m_artworkBackground; }
+    void setCustomAccent(const QString &value);
+    void setArtworkBlur(int value);
+    void setArtworkBackground(bool enabled);
     bool artworkColors() const { return m_artworkColors; }
     QColor accentColor() const;
     int seekSeconds() const { return m_seekSeconds; }
@@ -118,6 +127,7 @@ signals:
     void windowSizeChanged();
     void preferencesChanged();
     void appearanceChanged();
+    void backgroundChanged();
     void seekSecondsChanged();
     void artistSettingsChanged();
     void motionChanged();
@@ -145,6 +155,9 @@ private:
     QTimer m_saveTimer;
     QString m_theme = QStringLiteral("dark");
     bool m_artworkColors = false;
+    QString m_customAccent;
+    int m_artworkBlur = 60;
+    bool m_artworkBackground = true;
     int m_seekSeconds = 10;
     bool m_splitArtists = false;
     QString m_artistSeparators = QStringLiteral(",;|");

@@ -65,7 +65,7 @@ if(NOT MUSICA_TAGLIB_TARGET)
 endif()
 
 add_library(musica_library STATIC tracklibrary.cpp tracklibrary.h libraryfeatures.cpp librarymodels.cpp librarymodels.h albumgrouping.cpp albumgrouping.h listeninghistory.cpp listeninghistory.h mprisservice.cpp mprisservice.h)
-target_sources(musica_library PRIVATE musiclibrary.cpp audiomixer.cpp audiomixer.h playbackengine.cpp playbackengine.h)
+target_sources(musica_library PRIVATE musiclibrary.cpp waveform.cpp waveform.h audiomixer.cpp audiomixer.h playbackengine.cpp playbackengine.h)
 target_sources(musica_library PRIVATE playbackworker.cpp playbackworker.h playbackstate.h)
 target_sources(musica_library PRIVATE desktopenvironment.cpp desktopenvironment.h appdiagnostics.cpp appdiagnostics.h windowsmediacontrols.cpp windowsmediacontrols.h)
 target_sources(musica_library PRIVATE playlistmigration.cpp playlistmigration.h)
@@ -177,9 +177,9 @@ if(BUILD_TESTING)
     set_tests_properties(musica_audiofeatures musica_applicationrequests musica_collections musica_maintenance musica_practicalui musica_fileopening musica_platform musica_usability PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
         TIMEOUT 60)
-    if(WIN32)
-        set_tests_properties(musica_tests PROPERTIES TIMEOUT 300)
-    endif()
+    # These suites create a fresh QML engine for each window and display profile.
+    set_tests_properties(musica_tests PROPERTIES TIMEOUT 300)
+    set_tests_properties(musica_practicalui PROPERTIES TIMEOUT 180)
 endif()
 
 if(WIN32)

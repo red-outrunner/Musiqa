@@ -445,19 +445,23 @@ QVariantMap LibraryDatabase::playCounts() const
 QVariantMap LibraryDatabase::smartCounts() const
 {
     QSqlQuery query(m_db);
-    query.prepare("SELECT coalesce(sum(added>=?),0),coalesce(sum(plays=0),0),coalesce(sum(plays BETWEEN 1 AND 4),0) FROM entries WHERE kind='song'");
-    query.addBindValue(QDateTime::currentMSecsSinceEpoch() - 30LL * 86400000);
+    query.prepare("SELECT coalesce(sum(added>=?),0),coalesce(sum(plays=0),0),coalesce(sum(plays BETWEEN 1 AND 4),0),"
+                  "coalesce(sum(CASE WHEN added>=? THEN plays END),0),coalesce(sum(CASE WHEN plays BETWEEN 1 AND 4 THEN plays END),0) FROM entries WHERE kind='song'");
+    const auto since = QDateTime::currentMSecsSinceEpoch() - 30LL * 86400000;
+    query.addBindValue(since); query.addBindValue(since);
     if (!query.exec() || !query.next()) return {};
-    return {{"recent", query.value(0)}, {"never", query.value(1)}, {"rare", query.value(2)}};
+    return {{"recent", query.value(0)}, {"never", query.value(1)}, {"rare", query.value(2)},
+            {"recentPlays", query.value(3)}, {"rarePlays", query.value(4)}};
 }
 
-int LibraryDatabase::customSmartCount(const QVariantMap &rules) const
+QVariantMap LibraryDatabase::customSmartSummary(const QVariantMap &rules) const
 {
     QVariantList values;
     const auto where = CollectionRules::sql(rules, &values);
-    QSqlQuery query(m_db); query.prepare("SELECT count(*) FROM entries WHERE kind='song'" + where);
+    QSqlQuery query(m_db); query.prepare("SELECT count(*),coalesce(sum(plays),0) FROM entries WHERE kind='song'" + where);
     for (const auto &value : values) query.addBindValue(value);
-    return query.exec() && query.next() ? query.value(0).toInt() : 0;
+    if (!query.exec() || !query.next()) return {};
+    return {{"count", query.value(0)}, {"playCount", query.value(1)}};
 }
 
 void LibraryDatabase::setCustomSmartPlaylists(const QVariantList &playlists)
@@ -472,11 +476,11 @@ QVariantMap LibraryDatabase::folderSummary(const QString &input) const
     const auto path = QDir::cleanPath(input);
     const auto prefix = path.endsWith('/') ? path : path + '/';
     QSqlQuery query(m_db);
-    query.prepare("SELECT count(*),coalesce(sum(duration),0),coalesce(max(added),0) FROM entries WHERE kind='song' AND (folder=? OR substr(folder,1,length(?))=?)");
+    query.prepare("SELECT count(*),coalesce(sum(duration),0),coalesce(max(added),0),coalesce(sum(plays),0) FROM entries WHERE kind='song' AND (folder=? OR substr(folder,1,length(?))=?)");
     query.addBindValue(path); query.addBindValue(prefix); query.addBindValue(prefix);
     if (!query.exec() || !query.next()) return {};
     return {{"id", path}, {"name", QFileInfo(path).fileName().isEmpty() ? path : QFileInfo(path).fileName()},
-            {"subtitle", path}, {"trackCount", query.value(0)}, {"duration", query.value(1)}, {"addedAt", query.value(2)}};
+            {"subtitle", path}, {"trackCount", query.value(0)}, {"duration", query.value(1)}, {"addedAt", query.value(2)}, {"playCount", query.value(3)}};
 }
 
 QVariantList LibraryDatabase::folderChildren(const QString &input) const
@@ -486,7 +490,7 @@ QVariantList LibraryDatabase::folderChildren(const QString &input) const
     QSqlQuery query(m_db);
     // Aggregate stored directory names in SQLite before constructing the small
     // list of children; no complete song maps or filesystem scan are needed.
-    query.prepare("SELECT folder,count(*),coalesce(sum(duration),0),coalesce(max(added),0) FROM entries WHERE kind='song' AND substr(folder,1,length(?))=? GROUP BY folder");
+    query.prepare("SELECT folder,count(*),coalesce(sum(duration),0),coalesce(max(added),0),coalesce(sum(plays),0) FROM entries WHERE kind='song' AND substr(folder,1,length(?))=? GROUP BY folder");
     query.addBindValue(prefix); query.addBindValue(prefix);
     QMap<QString, QVariantMap> grouped;
     if (query.exec()) while (query.next()) {
@@ -497,6 +501,7 @@ QVariantList LibraryDatabase::folderChildren(const QString &input) const
         auto item = grouped.value(fullPath, QVariantMap{{"id", fullPath}, {"name", child}, {"subtitle", fullPath}, {"trackCount", 0}, {"duration", 0LL}, {"addedAt", 0LL}});
         item["trackCount"] = item.value("trackCount").toInt() + query.value(1).toInt();
         item["duration"] = item.value("duration").toLongLong() + query.value(2).toLongLong();
+        item["playCount"] = item.value("playCount").toLongLong() + query.value(4).toLongLong();
         item["addedAt"] = qMax(item.value("addedAt").toLongLong(), query.value(3).toLongLong());
         grouped[fullPath] = item;
     }

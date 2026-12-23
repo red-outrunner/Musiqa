@@ -126,7 +126,7 @@ ColumnLayout {
                 padding: 0
                 Accessible.name: "Open Now Playing"
                 background: Item {}
-                contentItem: CoverArt { artwork: root.currentTrack ? root.currentTrack.artwork : ""; artStyle: root.currentTrack ? root.currentTrack.artStyle : 0 }
+                contentItem: CoverArt { albumName: Theme.coverName(root.currentTrack); artwork: root.currentTrack ? root.currentTrack.artwork : ""; artStyle: root.currentTrack ? root.currentTrack.artStyle : 0 }
                 onClicked: root.controller.toggleNowPlaying()
             }
             ColumnLayout {
@@ -216,7 +216,7 @@ ColumnLayout {
                     RowLayout {
                         anchors.fill: parent; anchors.margins: Theme.gap(12)
                         spacing: Theme.gap(12)
-                        CoverArt { artwork: albumCard.modelData.artwork; artStyle: albumCard.modelData.artStyle; Layout.preferredWidth: Theme.dp(58); Layout.preferredHeight: Theme.dp(58) }
+                        CoverArt { albumName: albumCard.modelData.name || ""; artwork: albumCard.modelData.artwork; artStyle: albumCard.modelData.artStyle; Layout.preferredWidth: Theme.dp(58); Layout.preferredHeight: Theme.dp(58) }
                         ColumnLayout {
                             id: albumDetails
                             Layout.fillWidth: true; Layout.minimumWidth: 0

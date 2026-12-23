@@ -50,6 +50,7 @@ public:
     AudioOutputStatistics outputStatistics() const;
     PlaybackSnapshot snapshot();
     void setVolume(float volume);
+    void setWaveformEnabled(bool enabled);
     void setEconomyMode(bool enabled) { m_economyMode = enabled; emit optionsChanged(); }
     void recoverAudioOutput() { rebuildOutputForDevice(m_device); }
     void setEqualizerEnabled(bool enabled);
@@ -62,6 +63,7 @@ public:
     void setOutputDevice(const QAudioDevice &device);
     void setReplayGainMode(const QString &mode);
 signals:
+    void waveformEnabledChanged(bool enabled);
     void updated(const PlaybackSnapshot &snapshot);
     void sourceChanged();
     void entryIdChanged();
@@ -119,6 +121,7 @@ private:
     qint64 m_audioOrigin = 0, m_pausedAt = 0;
     qint64 m_sleepLength = 0;
     bool m_sleepAfterTrack = false;
+    bool m_waveformEnabled = false;
     bool m_economyMode = false;
     qint64 m_lastPositionPublish = -1000;
     QHash<QString, qint64> m_lastListeningReport;

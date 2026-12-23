@@ -71,7 +71,14 @@ ApplicationWindow {
     readonly property bool artistAlbumsVisible: collectionKind === "artist" && !!collectionName && artistAlbumView && !searching
     property var songFilters: ({})
     readonly property int activeFilterCount: Object.keys(songFilters).length
-    readonly property var visibleSongColumns: Theme.preferences.songColumns.filter(column => column.visible && (!narrowLayout || column.key !== "album" || Theme.preferences.columnsCustomized))
+    readonly property bool galleryLayout: Theme.preferences.density === "gallery"
+    readonly property var songView: galleryLayout ? songGallery : songList
+    readonly property var visibleSongColumns: {
+        const shown = Theme.preferences.songColumns.filter(column => column.visible);
+        if (Theme.preferences.columnsCustomized) return shown;
+        if (!fitsDuration) return [];
+        return fitsAlbum ? shown : shown.filter(column => column.key === "duration");
+    }
     property string resizingColumn: ""
     property real pendingColumnWidth: 0
     readonly property bool tightTable: contentScroll.width < Theme.dp(570)
@@ -79,13 +86,21 @@ ApplicationWindow {
     readonly property real songEdge: Theme.gap(tightTable ? 7 : 16)
     readonly property real songCoverSize: Theme.dp(tightTable ? 34 : 40)
     readonly property real songActionSize: Theme.dp(Theme.preferences.largeControls ? 44 : 30)
-    readonly property real songTitleMinimumWidth: tightTable ? Math.max(Theme.dp(80), Theme.textPixels * 4) : Math.max(Theme.dp(160), Theme.textPixels * 9)
+    readonly property real preferredTitleWidth: tightTable ? Math.max(Theme.dp(80), Theme.textPixels * 4) : Math.max(Theme.dp(160), Theme.textPixels * 9)
     // Match the header and row geometry. Keep scrolling for user-sized columns.
-    readonly property real songTableWidth: Math.max(contentScroll.width,
-        2 * songEdge + 2 * Theme.dp(24) + songCoverSize + songTitleMinimumWidth + 2 * songActionSize
-        + visibleSongColumns.reduce((sum, column) => sum + songColumnWidth(column), 0)
-        + (activePage === "Most Played" ? Theme.dp(84) : 0)
-        + songCellGap * (5 + visibleSongColumns.length + (activePage === "Most Played" ? 1 : 0)))
+    readonly property bool showPlayCount: activePage === "Most Played" || sortBy === "Rare" || sortBy === "Plays"
+    readonly property real playCountWidth: Math.max(Theme.dp(tightTable ? 54 : 72), Theme.textPixels * 4.5)
+    readonly property real songTableBase: 2 * songEdge + 2 * Theme.dp(24) + songCoverSize + 2 * songActionSize
+        + (showPlayCount ? playCountWidth : 0) + songCellGap * (5 + (showPlayCount ? 1 : 0))
+    readonly property real songTitleMinimumWidth: Theme.preferences.columnsCustomized ? preferredTitleWidth
+        : Math.max(0, Math.min(preferredTitleWidth, contentScroll.width - songTableBase))
+    readonly property real remainingSongWidth: contentScroll.width - songTableBase - songTitleMinimumWidth
+    readonly property real autoDurationWidth: Math.max(Theme.dp(70), Theme.textPixels * 4.8)
+    readonly property real autoAlbumWidth: Math.floor(remainingSongWidth - 2 * songCellGap - autoDurationWidth)
+    readonly property bool fitsDuration: remainingSongWidth >= autoDurationWidth + songCellGap
+    readonly property bool fitsAlbum: autoAlbumWidth >= Math.max(Theme.dp(108), Theme.textPixels * 6.5)
+    readonly property real songTableWidth: Math.max(contentScroll.width, songTableBase + songTitleMinimumWidth
+        + visibleSongColumns.reduce((sum, column) => sum + songColumnWidth(column) + songCellGap, 0))
     readonly property bool overviewSummary: activePage === "Overview" && !searchQuery.trim() && activeFilterCount === 0
     property string currentUrl: ""
     property var selectedTrack: null
@@ -127,6 +142,7 @@ ApplicationWindow {
     component KeyboardButton: Button {
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
+        onVisualFocusChanged: if (visualFocus && parent === sidebarNavigation) win.revealItem(sidebarScroll, this)
     }
     property string sortBy: "Title"
     property string albumSortKey: "title"
@@ -191,6 +207,11 @@ ApplicationWindow {
         return library.folderBrowser(folderPath);
     }
 
+    function revealItem(view, item) {
+        const y = item.mapToItem(view.contentItem, 0, 0).y;
+        if (y < view.contentY) view.contentY = y;
+        else if (y + item.height > view.contentY + view.height) view.contentY = y + item.height - view.height;
+    }
     function openExternalFiles(urls, append) { library.openFiles(urls, !!append); }
     function focusSearch() {
         if (nowPlayingOpen) closeNowPlaying();
@@ -275,7 +296,7 @@ ApplicationWindow {
     function pageSnapshot() {
         const scroll = searching && searchReturnScroll ? Object.assign({}, searchReturnScroll) : {
             outer: contentScroll.contentY - contentScroll.originY, groups: groupGrid.contentY - groupGrid.originY,
-            songs: songList.contentY - songList.originY, songsX: songList.contentX - songList.originX};
+            songs: songView.contentY - songView.originY, songsX: galleryLayout ? 0 : songList.contentX - songList.originX};
         scroll.results = searchResultsLoader.item ? searchResultsLoader.item.scrollPosition : 0;
         scroll.artistAlbums = artistAlbumsLoader.item ? artistAlbumsLoader.item.scrollPosition : 0;
         return {
@@ -340,10 +361,10 @@ ApplicationWindow {
         if (searchQuery.trim()) searchReturnScroll = saved;
         Qt.callLater(function() {
             if (revision !== win.navigationRevision) return;
-            groupGrid.forceLayout(); songList.forceLayout();
+            groupGrid.forceLayout(); songView.forceLayout();
             // Reset old origins after filtering, then restore relative offsets.
-            groupGrid.positionViewAtBeginning(); songList.positionViewAtBeginning();
-            for (const pair of [[contentScroll, saved.outer || 0], [groupGrid, saved.groups || 0], [songList, saved.songs || 0]]) {
+            groupGrid.positionViewAtBeginning(); songView.positionViewAtBeginning();
+            for (const pair of [[contentScroll, saved.outer || 0], [groupGrid, saved.groups || 0], [songView, saved.songs || 0]]) {
                 const view = pair[0], maximum = Math.max(0, view.contentHeight - view.height);
                 view.contentY = view.originY + Math.max(0, Math.min(maximum, pair[1]));
             }
@@ -400,13 +421,19 @@ ApplicationWindow {
         restoringNavigation = false;
         restorePageScroll(previous.scroll);
     }
-    function toggleNowPlaying() {
-        if (nowPlayingOpen) closeNowPlaying();
-        else { queueOpen = false; nowPlayingOpen = true; }
+    property bool returnFocusToCover: false
+    function toggleNowPlaying(fromKeyboard) {
+        if (nowPlayingOpen) { closeNowPlaying(); return; }
+        queueOpen = false;
+        returnFocusToCover = !!fromKeyboard;
+        nowPlayingOpen = true;
+        if (returnFocusToCover && nowPlayingLoader.item) nowPlayingLoader.item.focusPlayback();
     }
     function closeNowPlaying() {
         leaveFullscreenNowPlaying();
         nowPlayingOpen = false;
+        if (returnFocusToCover && !restoringNavigation) playerBar.focusCover();
+        returnFocusToCover = false;
     }
     function leaveFullscreenNowPlaying() {
         if (!fullscreenNowPlaying) return;
@@ -453,7 +480,9 @@ ApplicationWindow {
         return TimeFormat.duration(ms);
     }
     function songColumnWidth(column) {
-        return Math.max(Theme.dp(resizingColumn === column.key ? pendingColumnWidth : column.width), Theme.textPixels * (column.key === "duration" ? 4.8 : 2.5));
+        const preferred = Math.max(Theme.dp(resizingColumn === column.key ? pendingColumnWidth : column.width), Theme.textPixels * (column.key === "duration" ? 4.8 : 2.5));
+        return column.key === "album" && !Theme.preferences.columnsCustomized && resizingColumn !== "album"
+            ? Math.min(preferred, Math.max(0, autoAlbumWidth)) : preferred;
     }
     function songColumnValue(track, key) {
         if (key === "duration") return track.duration > 0 ? formatTime(track.duration) : "—";
@@ -924,6 +953,14 @@ ApplicationWindow {
         player.stop(); player.source = ""; library.beginPlayback("");
         applyQueueSession(library.playbackSession(), false);
     }
+    function confirmQueueRemoval(id) {
+        if (library.savedQueues.length < 2) return;
+        const target = library.savedQueues.find(queue => queue.id === id);
+        if (id && !target) return;
+        queueRemoval.queueId = id;
+        queueRemoval.queueName = target ? target.name : "";
+        queueRemoval.open();
+    }
     function deleteSavedQueue(id) {
         const active = id === library.activeQueueId, resume = isPlaying;
         if (!library.deleteQueue(id)) return;
@@ -1028,6 +1065,10 @@ ApplicationWindow {
     Connections {
         target: player
         function onReplayGainChanged() { prepareTimer.restart(); }
+    }
+    Connections {
+        target: player.waveform
+        function onFailed() { win.showToast("Couldn’t build the full waveform. Playback can continue.") }
     }
     function playbackInfo(track) {
         if (player.replayGainMode !== "album" || !track.albumId) return track;
@@ -1310,6 +1351,39 @@ ApplicationWindow {
         objectName: "queueManagerLoader"
         sourceComponent: QueueManagerDialog { id: queueManagerContent; parent: Overlay.overlay; controller: win }
     }
+    // Tabs and the queue manager can open this confirmation independently.
+    Dialog {
+        id: queueRemoval
+        objectName: "deleteSavedQueueDialog"
+        property string queueId: ""
+        property string queueName: ""
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(Theme.dp(420), parent.width - Theme.gap(24))
+        height: Math.min(Theme.dp(150) + Theme.textPixels * 6, parent.height - Theme.gap(24))
+        title: queueId ? "Remove queue?" : "Remove other queues?"
+        modal: true
+        focus: true
+        font: Theme.controlFont
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        background: Rectangle { color: Theme.surface; radius: Theme.dp(10); border.color: Theme.border }
+        contentItem: ScrollView {
+            id: deleteScroll
+            contentWidth: availableWidth
+            clip: true
+            Text {
+                width: deleteScroll.availableWidth
+                text: (queueRemoval.queueId ? "Remove “" + queueRemoval.queueName + "” and its entries?" : "Remove all queues except the active one?")
+                      + " Your audio files and playlists will be kept."
+                textFormat: Text.PlainText
+                color: Theme.text; font: Theme.controlFont; wrapMode: Text.WordWrap
+            }
+        }
+        onAccepted: {
+            if (queueId) win.deleteSavedQueue(queueId);
+            else { win.persistSession(); library.removeOtherQueues(); }
+        }
+    }
     TrackMenu {
         id: trackMenu
         objectName: "trackMenu"
@@ -1337,6 +1411,8 @@ ApplicationWindow {
                 required property var modelData
                 required property int index
                 objectName: "chooseArtist" + index
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
                 width: artistPickerList.width
                 text: modelData.name
                 font: Theme.controlFont
@@ -1749,7 +1825,7 @@ ApplicationWindow {
         anchors {
             left: parent.left
             top: parent.top
-            bottom: playerBar.top
+            bottom: win.nowPlayingOpen ? parent.bottom : playerBar.top
         }
         color: Theme.sidebar
         Rectangle {
@@ -2072,6 +2148,7 @@ ApplicationWindow {
 
         Row {
             id: offlineStatus
+            visible: !win.sidebarCompact
             x: Theme.dp(27)
             spacing: Theme.gap(8)
             anchors.bottom: parent.bottom
@@ -2085,7 +2162,6 @@ ApplicationWindow {
             }
             Text {
                 text: "Musica"
-                        visible: !win.sidebarCompact
                 color: Theme.muted
                 font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(10)
             }
@@ -2447,19 +2523,28 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: Theme.gap(18)
                     Text { text: "Playlists update when you add music and listen."; color: Theme.muted; wrapMode: Text.WordWrap; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12); Layout.fillWidth: true }
-                    ActionButton { objectName: "newSmartPlaylistButton"; text: "New smart playlist"; symbol: "plus"; primary: false; onClicked: win.openSmartEditor({}) }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        ActionButton { objectName: "newSmartPlaylistButton"; text: "New smart playlist"; symbol: "plus"; primary: false; onClicked: win.openSmartEditor({}) }
+                        Item { Layout.fillWidth: true }
+                        PlayOrder { id: smartOrder; objectName: "smartPlayOrder"; defaultLabel: "Default order"; Accessible.name: "Sort smart playlists" }
+                    }
                     GridLayout {
                         Layout.fillWidth: true
                         columns: Math.max(1, Math.min(3, Math.floor(width / Math.max(Theme.dp(220), Theme.textPixels * 12))))
                         rowSpacing: Theme.gap(14)
                         columnSpacing: Theme.gap(14)
                         Repeater {
-                            model: library.smartPlaylists.concat(library.customSmartPlaylists)
+                            model: win.activePage === "Smart playlists" && !win.collectionName
+                                ? smartOrder.ordered(library.smartPlaylists.map((item, i) => Object.assign({}, item, {cardId: "smartPlaylist" + i}))
+                                    .concat(library.customSmartPlaylists.map((item, i) => Object.assign({}, item, {cardId: "customSmartCard" + i})))) : []
                             delegate: KeyboardButton {
                                 id: smartCard
                                 required property var modelData
                                 required property int index
-                                objectName: modelData.rules !== undefined ? "customSmartCard" + (index - library.smartPlaylists.length) : "smartPlaylist" + index
+                                objectName: modelData.cardId
+                                Accessible.name: modelData.name + ", " + modelData.count + " songs"
+                                onVisualFocusChanged: if (visualFocus) win.revealItem(contentScroll, smartCard)
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: Math.max(Theme.dp(220), contentItem.implicitHeight + padding * 2)
                                 padding: Theme.gap(20)
@@ -2470,14 +2555,14 @@ ApplicationWindow {
                                     symbol: "more"; label: "Smart playlist options"
                                     onClicked: { savedSmartMenu.details = smartCard.modelData; savedSmartMenu.parent = smartMore; savedSmartMenu.popup(); }
                                 }
-                                background: Rectangle { radius: Theme.dp(12); color: smartCard.hovered ? Theme.hover : Theme.surface; border.color: Theme.border }
+                                background: Rectangle { radius: Theme.dp(12); color: smartCard.hovered ? Theme.hover : Theme.surface; border.width: smartCard.visualFocus ? 2 : 1; border.color: smartCard.visualFocus ? Theme.accent : Theme.border }
                                 contentItem: ColumnLayout {
                                     spacing: Theme.gap(14)
                                     Icon { name: smartCard.modelData.icon; color: Theme.accent; Layout.preferredWidth: Theme.dp(32); Layout.preferredHeight: Theme.dp(32) }
                                     Text { text: smartCard.modelData.name; color: Theme.text; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(win.narrowLayout ? 14 : 18); font.weight: Font.DemiBold; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                                     Text { text: smartCard.modelData.description; color: Theme.muted; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(11); Layout.fillWidth: true; wrapMode: Text.WordWrap }
                                     Item { Layout.fillHeight: true }
-                                    Text { text: smartCard.modelData.count + " songs  →"; color: Theme.accent; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12)}
+                                    Text { text: smartCard.modelData.count + (smartCard.modelData.count === 1 ? " song" : " songs") + " · " + smartCard.modelData.playCount + (smartCard.modelData.playCount === 1 ? " play" : " plays"); Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.accent; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12)}
                                 }
                             }
                         }
@@ -2523,7 +2608,7 @@ ApplicationWindow {
                         hoverEnabled: true
                         onClicked: groupSortMenu.popup()
                         Accessible.name: "Sort by " + win.groupSortLabel
-                        background: Rectangle { radius: Theme.dp(6); color: groupSortButton.hovered ? Theme.hover : Theme.surface; border.color: Theme.border }
+                        background: Rectangle { radius: Theme.dp(6); color: groupSortButton.hovered ? Theme.hover : Theme.surface; border.width: groupSortButton.visualFocus ? 2 : 1; border.color: groupSortButton.visualFocus ? Theme.accent : Theme.border }
                         contentItem: RowLayout {
                             spacing: Theme.gap(8)
                             Icon { name: "sort"; color: Theme.secondary; Layout.preferredWidth: Theme.dp(17); Layout.preferredHeight: Theme.dp(17) }
@@ -2660,6 +2745,7 @@ ApplicationWindow {
                         Accessible.onPressAction: win.showGroup(groupCard.modelData)
                         Keys.onReturnPressed: win.showGroup(groupCard.modelData)
                         Keys.onEnterPressed: win.showGroup(groupCard.modelData)
+                        Keys.onMenuPressed: win.openGroupMenu(groupCard.modelData, win.groupPageKind, groupCard)
                         width: groupGrid.cellWidth
                         height: groupGrid.cellHeight
                         Rectangle { anchors.fill: parent; z: 5; color: "transparent"; visible: groupCard.activeFocus; border.width: 2; border.color: Theme.accent; radius: Theme.dp(7) }
@@ -2671,6 +2757,7 @@ ApplicationWindow {
                             y: win.collectionListView ? (parent.height - height) / 2 : 0
                             width: win.collectionListView ? Theme.dp(54) : parent.width - 20
                             height: width
+                            albumName: groupCard.modelData.name || ""
                             artwork: groupCard.modelData.artwork
                             artStyle: groupCard.modelData.artStyle
                             radius: win.activePage === "Artists" ? width / 2 : 8
@@ -2762,7 +2849,7 @@ ApplicationWindow {
                             font.weight: Font.DemiBold
                         }
                         Text {
-                            text: library.scanning ? library.scanStatus : win.visibleTracks.count + (win.visibleTracks.count === 1 ? " song" : " songs") + (win.collectionKind === "playlist" && win.sortBy === "Order" && !win.searchQuery && !win.narrowLayout ? " · Drag the handles to reorder" : "")
+                            text: library.scanning ? library.scanStatus : win.visibleTracks.count + (win.visibleTracks.count === 1 ? " song" : " songs") + (win.collectionKind === "playlist" && win.sortBy === "Order" && !win.searchQuery && !win.narrowLayout && !win.galleryLayout ? " · Drag the handles to reorder" : "")
                             elide: Text.ElideRight
                             Layout.minimumWidth: 0
                             color: Theme.muted
@@ -2798,7 +2885,36 @@ ApplicationWindow {
                             enabled: win.visibleTracks.count > 0
                             onClicked: win.playAll(true)
                         }
-                        IconButton { objectName: "songColumnsButton"; symbol: "columns"; label: "Choose, resize and reorder song columns"; onClicked: win.openSongColumnSettings() }
+                        IconButton {
+                            objectName: "libraryLayoutButton"
+                            symbol: win.galleryLayout ? "list" : "grid"
+                            label: "Library layout"
+                            onClicked: layoutMenu.popup()
+                            Menu {
+                                id: layoutMenu
+                                Repeater {
+                                    model: ["Automatic", "Compact", "Comfortable", "Gallery"]
+                                    delegate: MenuItem {
+                                        required property string modelData
+                                        text: modelData
+                                        checkable: true
+                                        checked: Theme.preferences.density === modelData.toLowerCase()
+                                        onTriggered: Theme.preferences.density = modelData.toLowerCase()
+                                    }
+                                }
+                            }
+                        }
+                        CheckBox {
+                            visible: win.galleryLayout
+                            tristate: true
+                            checkState: win.selectedVisibleCount === 0 ? Qt.Unchecked : win.selectedVisibleCount === win.visibleTracks.count ? Qt.Checked : Qt.PartiallyChecked
+                            enabled: win.visibleTracks.count > 0
+                            Accessible.name: "Select all visible songs"
+                            ToolTip.visible: hovered
+                            ToolTip.text: Accessible.name
+                            onClicked: win.selectVisibleSongs()
+                        }
+                        IconButton { objectName: "songColumnsButton"; visible: !win.galleryLayout; symbol: "columns"; label: "Choose, resize and reorder song columns"; onClicked: win.openSongColumnSettings() }
                         IconButton {
                             objectName: "pinCollectionButton"
                             visible: !!win.collectionName
@@ -2813,7 +2929,7 @@ ApplicationWindow {
                             ToolTip.visible: iconOnly && (hovered || visualFocus)
                             ToolTip.text: Accessible.name
                             Accessible.name: "Sort by " + label(win.sortBy)
-                            function label(key) { return key === "Plays" ? "Most played" : key === "Rare" ? "Least played" : key; }
+                            function label(key) { return key === "Added" ? "Recently added" : key === "Plays" ? "Most played" : key === "Rare" ? "Least played" : key; }
                             implicitHeight: Theme.dp(32)
                             implicitWidth: iconOnly ? Theme.dp(36) : Math.max(Theme.dp(124), contentItem.implicitWidth + horizontalPadding * 2)
                             hoverEnabled: true
@@ -2853,7 +2969,7 @@ ApplicationWindow {
                                 palette.highlightedText: Theme.onAccent
                                 palette.text: Theme.text
                                 Repeater {
-                                    model: win.collectionKind === "playlist" ? ["Order", "Title", "Artist", "Album", "Plays", "Rare"] : ["Track", "Title", "Artist", "Album", "Plays", "Rare"]
+                                    model: [win.collectionKind === "playlist" ? "Order" : "Track", "Title", "Artist", "Album", "Added", "Plays", "Rare"]
                                     delegate: MenuItem {
                                         required property string modelData
                                         text: sortButton.label(modelData)
@@ -2867,6 +2983,7 @@ ApplicationWindow {
                     }
                     Item {
                         id: songColumns
+                        visible: !win.galleryLayout
                         Layout.fillWidth: true
                         Layout.leftMargin: win.songEdge
                         Layout.rightMargin: win.songEdge
@@ -2928,8 +3045,8 @@ ApplicationWindow {
                                     width: Theme.dp(10); hoverEnabled: true; cursorShape: Qt.SplitHCursor
                                     property real startX: 0
                                     property real startWidth: 0
-                                    onPressed: function(mouse) { startX = mapToItem(win.contentItem, mouse.x, mouse.y).x; startWidth = headerColumn.modelData.width; win.pendingColumnWidth = startWidth; win.resizingColumn = headerColumn.modelData.key; }
-                                    onPositionChanged: function(mouse) { if (pressed) win.pendingColumnWidth = Math.max(50, Math.min(500, startWidth + (mapToItem(win.contentItem, mouse.x, mouse.y).x - startX) / Theme.dp(1))); }
+                                    onPressed: function(mouse) { startX = mapToItem(win.contentItem, mouse.x, mouse.y).x; startWidth = headerColumn.width / Theme.unitScale; win.pendingColumnWidth = startWidth; win.resizingColumn = headerColumn.modelData.key; }
+                                    onPositionChanged: function(mouse) { if (pressed) win.pendingColumnWidth = Math.max(50, Math.min(500, startWidth + (mapToItem(win.contentItem, mouse.x, mouse.y).x - startX) / Theme.unitScale)); }
                                     onReleased: win.commitColumnWidth(headerColumn.modelData.key, win.pendingColumnWidth)
                                     onCanceled: win.resizingColumn = ""
                                 }
@@ -2937,11 +3054,11 @@ ApplicationWindow {
                         }
                         Text {
                             text: "PLAYS"
-                            visible: win.activePage === "Most Played"
+                            visible: win.showPlayCount
                             color: Theme.muted
                             font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(9)
                             font.letterSpacing: 1.3
-                            Layout.preferredWidth: Theme.dp(84)
+                            Layout.preferredWidth: win.playCountWidth
                         }
                         Item {
                             Layout.preferredWidth: win.songActionSize
@@ -2955,12 +3072,28 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: Theme.dp(1)
                         color: Theme.border
+                        visible: !win.galleryLayout
+                    }
+                    SongGallery {
+                        id: songGallery
+                        objectName: "songGallery"
+                        controller: win
+                        tracks: win.visibleTracks
+                        visible: win.galleryLayout && win.visibleTracks.count > 0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.max(0, contentScroll.height - (pageHeading.visible ? pageHeading.implicitHeight + contentColumn.spacing : 0)
+                            - (folderBrowserPane.visible ? folderBrowserPane.implicitHeight + contentColumn.spacing : 0) - songActions.implicitHeight - songsSection.spacing)
                     }
                     ListView {
                         id: songList
+                        visible: !win.galleryLayout
                         objectName: "songList"
                         Layout.fillWidth: true
                         Layout.preferredHeight: win.visibleTracks.count === 0 ? 0 : Math.max(0, contentScroll.height - (pageHeading.visible ? pageHeading.implicitHeight + contentColumn.spacing : 0) - (folderBrowserPane.visible ? folderBrowserPane.implicitHeight + contentColumn.spacing : 0) - songActions.implicitHeight - songColumns.implicitHeight - 1 - songsSection.spacing * 3)
+                        // Model updates can reorder smart playlists during playback.
+                        // Only explicit keyboard navigation should follow a row.
+                        currentIndex: -1
+                        highlightFollowsCurrentItem: false
                         interactive: songsSection.visible
                         flickableDirection: Flickable.AutoFlickIfNeeded
                         contentWidth: win.songTableWidth
@@ -2973,7 +3106,7 @@ ApplicationWindow {
                         }
                         reuseItems: true
                         clip: true
-                        model: win.restoringNavigation || !songsSection.visible ? null : win.visibleTracks
+                        model: win.restoringNavigation || !visible ? null : win.visibleTracks
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar {
                             policy: songList.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
@@ -3111,6 +3244,7 @@ ApplicationWindow {
                                     Layout.preferredWidth: win.songCoverSize
                                     Layout.preferredHeight: win.songCoverSize
                                     radius: Theme.dp(5)
+                                    albumName: Theme.coverName(songRow.track)
                                     artwork: songRow.track.artwork
                                     artStyle: songRow.track.artStyle
                                 }
@@ -3154,10 +3288,11 @@ ApplicationWindow {
                                 Text {
                                     objectName: "songPlayCountLabel" + songRow.index
                                     text: songRow.track.playCount
-                                    visible: win.activePage === "Most Played"
+                                    visible: win.showPlayCount
+                                    elide: Text.ElideRight
                                     color: Theme.muted
                                     font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(9)
-                                    Layout.preferredWidth: Theme.dp(84)
+                                    Layout.preferredWidth: win.playCountWidth
                                 }
                                 IconButton {
                                     objectName: "favorite" + songRow.index
@@ -3248,8 +3383,15 @@ ApplicationWindow {
         id: nowPlayingLoader
         objectName: "nowPlayingLoader"
         z: 2
-        active: win.nowPlayingOpen
+        opacity: win.nowPlayingOpen ? 1 : 0
+        active: win.nowPlayingOpen || opacity > 0
         visible: active
+        enabled: win.nowPlayingOpen
+        Behavior on opacity {
+            enabled: !Theme.preferences.reduceEffects
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+        transform: Translate { y: win.fullscreenNowPlaying ? 0 : (1 - nowPlayingLoader.opacity) * Theme.dp(14) }
         anchors {
             left: win.fullscreenNowPlaying ? parent.left : sidebar.right
             right: parent.right
@@ -3260,7 +3402,7 @@ ApplicationWindow {
         id: nowPlayingPane
         objectName: "nowPlayingPane"
         anchors.fill: parent
-        visible: win.nowPlayingOpen
+        waveform: player.waveformEnabled ? player.waveform : null
         fullscreen: win.fullscreenNowPlaying
         queueOpen: win.queueOpen
         onShareSongRequested: if (win.currentTrack) sharing.prepareSong(win.currentTrack)
@@ -3348,7 +3490,13 @@ ApplicationWindow {
     PlayerBar {
         id: playerBar
         objectName: "playerBar"
+        enabled: !win.nowPlayingOpen
         visible: !win.nowPlayingOpen
+        opacity: win.nowPlayingOpen ? 0 : 1
+        Behavior on opacity {
+            enabled: !Theme.preferences.reduceEffects
+            NumberAnimation { duration: 125; easing.type: Easing.OutCubic }
+        }
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         controller: win
         onTransitionsRequested: playbackOptions.visible ? playbackOptions.close() : playbackOptions.open()
@@ -3447,26 +3595,37 @@ ApplicationWindow {
                         required property int index
                         id: queueTab
                         objectName: "queueTab" + index
-                        rightPadding: closeQueue.visible ? closeQueue.width + Theme.gap(2) : Theme.gap(6)
+                        implicitHeight: Math.max(closeQueue.height, contentItem.implicitHeight + Theme.gap(12))
+                        leftPadding: Theme.gap(8)
+                        rightPadding: closeQueue.width + Theme.gap(2)
                         IconButton {
                             id: closeQueue
                             objectName: "closeQueue" + queueTab.index
-                            visible: library.savedQueues.length > 1
+                            readonly property bool canRemove: library.savedQueues.length > 1
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                            width: Theme.dp(Theme.preferences.largeControls ? 44 : 32)
+                            height: width
+                            padding: Theme.dp(6)
                             symbol: "close"
-                            label: "Remove queue " + queueTab.modelData.name
+                            glyphColor: canRemove && (hovered || visualFocus) ? Theme.danger : Theme.secondary
+                            label: canRemove ? "Remove queue " + queueTab.modelData.name : "Close queue panel"
                             onClicked: {
-                                queueManager.prepare();
-                                queueManager.item.confirmRemoval(queueTab.modelData.id);
+                                if (!canRemove) { win.queueOpen = false; return; }
+                                win.confirmQueueRemoval(queueTab.modelData.id);
                             }
                         }
                         Layout.fillWidth: true; Layout.minimumWidth: 0
                         checked: modelData.id === library.activeQueueId
                         Accessible.name: "Switch to " + modelData.name
-                        ToolTip.visible: hovered; ToolTip.text: modelData.name
+                        ToolTip.visible: (hovered && !closeQueue.hovered) || visualFocus; ToolTip.text: modelData.name
                         onClicked: if (modelData.id !== library.activeQueueId) win.activateSavedQueue(modelData.id)
                         contentItem: Text { text: parent.modelData.name; color: parent.checked ? Theme.accent : Theme.secondary; font: Theme.controlFont; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter }
-                        background: Rectangle { color: parent.checked ? Theme.selected : Theme.raised; radius: Theme.dp(6); border.color: parent.checked ? Theme.accent : "transparent" }
+                        background: Rectangle {
+                            color: queueTab.checked ? Theme.selected : queueTab.hovered ? Theme.hover : Theme.raised
+                            radius: Theme.dp(7)
+                            border.width: queueTab.visualFocus ? 2 : 1
+                            border.color: queueTab.visualFocus || queueTab.checked ? Theme.accent : "transparent"
+                        }
                     }
                 }
             }
@@ -3537,9 +3696,11 @@ ApplicationWindow {
                 }
                 IconButton {
                     symbol: "close"
-                    label: "Close queue"
-                    Layout.preferredWidth: Theme.dp(28)
-                    Layout.preferredHeight: Theme.dp(28)
+                    label: "Close queue panel"
+                    visible: library.savedQueues.length !== 1
+                    padding: Theme.dp(6)
+                    Layout.preferredWidth: Theme.dp(32)
+                    Layout.preferredHeight: Theme.dp(32)
                     onClicked: win.queueOpen = false
                 }
             }
@@ -3583,6 +3744,9 @@ ApplicationWindow {
                     required property string fileUrl
                     required property int index
                     objectName: "queueRow" + index
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    onVisualFocusChanged: if (visualFocus) queueList.positionViewAtIndex(index, ListView.Contain)
                     Accessible.name: (track.title || "Unavailable track") + ", " + (track.artist || "Unknown artist") + ", queue item " + (index + 1)
                     focusPolicy: Qt.StrongFocus
                     readonly property var track: win.trackForUrl(fileUrl)
@@ -3604,6 +3768,8 @@ ApplicationWindow {
                     Rectangle { visible: queueDrop.containsDrag; width: parent.width; height: Theme.dp(2); y: queueDrop.drag.y < parent.height / 2 ? 0 : parent.height - 2; color: win.accent; z: 2 }
                     background: Rectangle {
                         radius: Theme.dp(5)
+                        border.width: queuedTrack.visualFocus ? 2 : 0
+                        border.color: Theme.accent
                         color: queueDrop.containsDrag || queuedTrack.entryId === win.currentQueueId ? Theme.selected : queuedTrack.hovered ? Theme.hover : "transparent"
                     }
                     contentItem: RowLayout {
@@ -3626,6 +3792,7 @@ ApplicationWindow {
                         CoverArt {
                             Layout.preferredWidth: Theme.dp(34)
                             Layout.preferredHeight: Theme.dp(34)
+                            albumName: Theme.coverName(queuedTrack.track)
                             artwork: queuedTrack.track ? queuedTrack.track.artwork : ""
                             artStyle: queuedTrack.track ? queuedTrack.track.artStyle : 0
                             radius: Theme.dp(4)
@@ -3661,9 +3828,10 @@ ApplicationWindow {
                             objectName: "removeQueue" + queuedTrack.index
                             symbol: "close"
                             label: "Remove from queue"
-                            Layout.preferredWidth: Theme.dp(27)
-                            Layout.preferredHeight: Theme.dp(27)
-                            padding: Theme.gap(7)
+                            glyphColor: hovered || visualFocus ? Theme.danger : Theme.secondary
+                            Layout.preferredWidth: Theme.dp(32)
+                            Layout.preferredHeight: Theme.dp(32)
+                            padding: Theme.dp(6)
                             onClicked: win.removeQueueItem(queuedTrack.entryId)
                         }
                     }

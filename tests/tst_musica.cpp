@@ -814,6 +814,32 @@ private slots:
         QTRY_VERIFY(!window->findChild<QObject *>("listeningDashboard")); QCOMPARE(warnings.size(), 0);
     }
 
+    void galleryAccentAndBackdropPreferencesPersist()
+    {
+        const auto path = m_temp.filePath("visual-options.ini");
+        DisplaySettings original(path);
+        original.setDensity("gallery");
+        original.setArtworkBlur(75);
+        original.setArtworkBackground(false);
+        original.setCustomAccent("#BCDDEF");
+        original.setCustomAccent("invalid");
+        const auto backup = original.exportPreferences();
+        DisplaySettings restored(path);
+        QCOMPARE(restored.density(), QString("gallery"));
+        QCOMPARE(restored.customAccent(), QString("#bcddef"));
+        QCOMPARE(restored.accentColor(), QColor("#bcddef"));
+        QCOMPARE(restored.artworkBlur(), 75);
+        QVERIFY(!restored.artworkBackground());
+        restored.importPreferences({});
+        QCOMPARE(restored.density(), QString("automatic"));
+        QVERIFY(restored.customAccent().isEmpty() && restored.artworkBackground());
+        restored.importPreferences(backup);
+        QCOMPARE(restored.customAccent(), QString("#bcddef"));
+        restored.setTheme("light");
+        QVERIFY(restored.accentColor().lightness() < 140);
+        restored.setArtworkBlur(200); QCOMPARE(restored.artworkBlur(), 100);
+    }
+
     void displaySettingsUseSystemFontsAndPersist()
     {
         const auto original = QGuiApplication::font();
@@ -1112,6 +1138,13 @@ private slots:
         volume->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(window, Qt::Key_Right);
         QTRY_VERIFY(library->volume() > 0.5);
+        QTest::keyClick(window, Qt::Key_Home);
+        QTRY_COMPARE(library->volume(), 0.0);
+        QTest::keyClick(window, Qt::Key_PageUp);
+        QTRY_VERIFY(qAbs(library->volume() - 0.1) < 0.001);
+        QTest::keyClick(window, Qt::Key_End);
+        QTRY_COMPARE(library->volume(), 1.0);
+        library->setVolume(0.5);
         albumsButton->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(window->property("activePage").toString(), QString("Albums"));
@@ -3502,6 +3535,14 @@ private slots:
         QCOMPARE(library->songs()->count(), 2); QCOMPARE(window->property("collectionId").toString(), QStringLiteral("never"));
         click(window, "navListening dashboard"); QTest::qWait(100);
         auto *dashboard = findItem(window->contentItem(), "listeningDashboard"); QVERIFY(dashboard && dashboard->isVisible());
+        QPointer<QQuickItem> recent = findItem(dashboard, "recentTrack0");
+        QPointer<QQuickItem> weekly = findItem(dashboard, "weeklyTrack0");
+        QVERIFY(recent && weekly);
+        for (int tick = 0; tick < 5; ++tick) emit library->historyChanged();
+        QTest::qWait(40);
+        QVERIFY(recent && weekly);
+        QCOMPARE(findItem(dashboard, "recentTrack0"), recent.data());
+        QCOMPARE(findItem(dashboard, "weeklyTrack0"), weekly.data());
         window->grabWindow().save(QCoreApplication::applicationDirPath() + "/musica-dashboard.png");
         click(window, "navAlbums"); QTest::qWait(60); click(window, "manageAlbumsButton"); QTest::qWait(60);
         click(window, "albumEditChoice0"); click(window, "albumEditChoice1");

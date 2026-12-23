@@ -115,7 +115,7 @@ Item {
                         background: Rectangle { radius: Theme.dp(6); color: group.hovered || group.visualFocus ? Theme.hover : "transparent"; border.color: group.visualFocus ? Theme.accent : "transparent" }
                         contentItem: RowLayout {
                             spacing: Theme.gap(12)
-                            CoverArt { artwork: resultRow.entry.artwork || ""; artStyle: resultRow.entry.artStyle || 0; Layout.preferredWidth: Theme.dp(48); Layout.preferredHeight: Theme.dp(48); radius: root.controller.searchCategory === "artist" ? width / 2 : Theme.dp(6) }
+                            CoverArt { albumName: resultRow.entry.name || ""; artwork: resultRow.entry.artwork || ""; artStyle: resultRow.entry.artStyle || 0; Layout.preferredWidth: Theme.dp(48); Layout.preferredHeight: Theme.dp(48); radius: root.controller.searchCategory === "artist" ? width / 2 : Theme.dp(6) }
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0
                                 HighlightedText { value: resultRow.entry.name || ""; query: root.controller.searchQuery; font.weight: Font.DemiBold; Layout.fillWidth: true }

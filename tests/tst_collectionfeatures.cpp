@@ -48,7 +48,11 @@ private slots:
         memory.setCollectionKind("customSmart"); memory.setCollectionId(id);
         auto *paged = library.songs(); paged->setSortKey("title"); paged->setCollectionKind("customSmart"); paged->setCollectionId(id);
         QVERIFY(paged->count() > 0); QCOMPARE(paged->fileUrls(), memory.fileUrls());
-        QCOMPARE(library.customSmartPlaylists().first().toMap().value("count").toInt(), paged->count());
+        const auto summary = library.customSmartPlaylists().first().toMap();
+        QCOMPARE(summary.value("count").toInt(), paged->count());
+        qint64 plays = 0;
+        for (int row = 0; row < paged->count(); ++row) plays += paged->get(row).value("playCount").toLongLong();
+        QCOMPARE(summary.value("playCount").toLongLong(), plays);
         QCOMPARE(library.residentTrackCount(), 0);
         paged->setCollectionId({});
         for (int row = 0; row < paged->count(); row += 64) QVERIFY(!paged->get(row).isEmpty());
@@ -99,6 +103,8 @@ private slots:
         QCOMPARE(library.folderBrowser().value("folders").toList().size(), 2);
         const auto browser = library.folderBrowser(music);
         QCOMPARE(browser.value("count").toInt(), 4); QCOMPARE(browser.value("folders").toList().size(), 2); QVERIFY(browser.value("parent").toString().isEmpty());
+        QCOMPARE(browser.value("folders").toList().first().toMap().value("playCount").toInt(), 6);
+        QCOMPARE(library.smartPlaylists().at(2).toMap().value("playCount").toInt(), 15);
         const auto child = library.folderBrowser(music + "/Artist/Album");
         QCOMPARE(child.value("folders").toList().size(), 1); QCOMPARE(child.value("parent").toString(), music + "/Artist");
         auto *songs = library.songs(); songs->setCollectionKind("folder"); songs->setCollectionId(music);

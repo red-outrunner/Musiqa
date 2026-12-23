@@ -53,6 +53,8 @@ For gapless playback and automatic crossfades, the player normally starts buffer
 
 Seeks reuse samples in the buffer. For other positions in local files, the player asks FFmpeg to seek directly to the requested timestamp. Without the FFmpeg executable, the Qt decoder reads and discards the prefix, so long seeks can take longer and use more CPU.
 
+Waveforms are off by default. While disabled, the player skips waveform measurement and rendering and cancels any full-track analysis. When enabled, the waveform uses 768 one-byte levels per track measured from the samples already entering the buffer. Unread sections stay blank. Opening Now Playing does not start another decoder. Requesting a full waveform starts a separate FFmpeg process that analyzes mono audio at 8 kHz, with input limited to 40 times playback speed. This can temporarily raise CPU usage. Changing tracks cancels analysis. Up to 64 completed analyses are cached in memory for this session. No waveform files are written.
+
 Queue position and listening history have 30-second periodic checkpoints. Queue edits, qualified plays and normal shutdown can also trigger saves. A crash may lose the latest interval of progress. The playback state file includes all saved queues and history, so larger histories can increase the size of each save.
 
 ### Playback startup comparison
@@ -65,4 +67,4 @@ On 23 December 2026, two local runs per build used a fresh profile, Qt's offscre
 | PCM produced | 460.8 MB | About 3.7 MB |
 | Songs decoded during the sample | 2 | 1 |
 
-The previous engine completed both songs during the sample. The rolling buffer decoded only the beginning of the first song. CPU seconds measure work across cores and can exceed elapsed time. These results describe startup on one machine. Peak CPU percentage, physical disk writes and battery life were not measured.
+The previous engine completed both songs during the sample. The rolling buffer decoded only the beginning of the first song. CPU seconds measure work across cores and can exceed elapsed time. These results describe startup on one machine before the waveform display was added. Peak CPU percentage, physical disk writes and battery life were not measured.

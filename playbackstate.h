@@ -17,6 +17,7 @@ struct AudioOutputStatistics {
 struct PlaybackSnapshot {
     quint64 revision = 0, generation = 0, sleepRevision = 0;
     QUrl source;
+    QByteArray waveform;
     QString entryId;
     qint64 position = 0, duration = 0, sleepRemainingMs = 0;
     QMediaPlayer::PlaybackState state = QMediaPlayer::StoppedState;

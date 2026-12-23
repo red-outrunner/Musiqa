@@ -61,6 +61,9 @@ PlaybackSnapshot PlaybackWorker::snapshot()
     PlaybackSnapshot result;
     result.revision = ++m_revision; result.generation = m_generation; result.sleepRevision = m_sleepRevision;
     result.source = m_source; result.entryId = m_entryId; result.position = m_position; result.duration = m_duration;
+    if (m_waveformEnabled) {
+        if (const auto track = m_buffers.value(m_source.toString()).lock()) result.waveform = track->waveform;
+    }
     result.state = m_state; result.status = m_status;
     result.gapless = m_gapless; result.crossfade = m_crossfade; result.crossfadeSeconds = m_crossfadeSeconds;
     result.crossfadeOnSkip = m_crossfadeOnSkip;
@@ -184,11 +187,9 @@ void PlaybackWorker::setReplayGainMode(const QString &mode)
 {
     if ((mode != "off" && mode != "track" && mode != "album") || mode == m_replayGainMode) return;
     m_replayGainMode = mode; configureMixer();
-    if (mode != "off") {
-        for (const auto &weak : m_buffers) if (auto buffer = weak.lock()) buffer->loadReplayGain(mode);
-        const auto &next = m_mixer.next().track;
-        if (next && next->streaming()) next->loadReplayGain(mode);
-    }
+    for (const auto &weak : m_buffers) if (auto buffer = weak.lock()) buffer->loadReplayGain(mode);
+    const auto &next = m_mixer.next().track;
+    if (next && next->streaming()) next->loadReplayGain(mode);
     emit optionsChanged();
 }
 void PlaybackWorker::setGaplessEnabled(bool value) { if (m_gapless == value) return; m_gapless = value; configureMixer(); emit optionsChanged(); }
@@ -198,6 +199,13 @@ void PlaybackWorker::setCrossfadeSeconds(double value) { if (!std::isfinite(valu
 void PlaybackWorker::setEntryId(const QString &id) { if (id == m_entryId) return; m_entryId = id; emit entryIdChanged(); }
 void PlaybackWorker::setState(QMediaPlayer::PlaybackState state) { if (state == m_state) return; m_state = state; emit playbackStateChanged(); }
 void PlaybackWorker::setStatus(QMediaPlayer::MediaStatus status) { if (status == m_status) return; m_status = status; emit mediaStatusChanged(); }
+
+void PlaybackWorker::setWaveformEnabled(bool enabled)
+{
+    if (enabled == m_waveformEnabled) return;
+    m_waveformEnabled = enabled;
+    emit waveformEnabledChanged(enabled);
+}
 
 std::shared_ptr<PcmTrack> PlaybackWorker::track(const QUrl &url, bool upcoming)
 {
@@ -212,6 +220,8 @@ std::shared_ptr<PcmTrack> PlaybackWorker::track(const QUrl &url, bool upcoming)
         if (existing && !existing->streaming()) return existing;
     }
     auto buffer = std::make_shared<PcmTrack>(url, m_format);
+    buffer->setWaveformEnabled(m_waveformEnabled);
+    connect(this, &PlaybackWorker::waveformEnabledChanged, buffer.get(), &PcmTrack::setWaveformEnabled);
     const std::weak_ptr<PcmTrack> weak = buffer;
     connect(buffer.get(), &PcmTrack::ready, this, [this, weak] {
         if (auto data = weak.lock()) loaded(data);

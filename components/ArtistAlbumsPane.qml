@@ -18,6 +18,7 @@ Item {
     }
     property real pendingScrollOffset: -1
     onScrollPositionChanged: controller.scheduleViewSave()
+    Binding { target: root.albums; property: "sortKey"; value: order.sortKey || "title" }
     Binding { target: root.albums; property: "collectionKind"; value: "artist" }
     Binding { target: root.albums; property: "collectionId"; value: root.controller.collectionId }
     function rebuild() {
@@ -96,7 +97,11 @@ Item {
             IconButton { symbol: "shuffle"; label: "Shuffle artist"; onClicked: root.controller.playAll(true) }
             IconButton { objectName: "showArtistSongsButton"; symbol: "list"; label: "Show all songs"; onClicked: root.controller.artistAlbumView = false }
         }
-        Text { text: root.albums.count + (root.albums.count === 1 ? " album" : " albums") + " · Expand an album to browse its songs"; color: Theme.muted; font: Theme.controlFont; Layout.fillWidth: true; elide: Text.ElideRight }
+        RowLayout {
+            Layout.fillWidth: true
+            Text { text: root.albums.count + (root.albums.count === 1 ? " album" : " albums") + " · Expand an album to browse its songs"; color: Theme.muted; font: Theme.controlFont; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
+            PlayOrder { id: order; objectName: "artistAlbumPlayOrder"; defaultLabel: "Album title"; Accessible.name: "Sort artist albums" }
+        }
         ListView {
             id: albumList
             objectName: "artistAlbumList"
@@ -121,13 +126,16 @@ Item {
                         Accessible.name: (row.entry.name || "Album") + ", " + row.entry.trackCount + " songs"
                         Accessible.description: root.expandedAlbums.indexOf(row.entry.id) >= 0 ? "Collapse album" : "Expand album"
                         implicitHeight: Theme.rowHeight(82)
+                        Keys.onReturnPressed: clicked()
+                        Keys.onEnterPressed: clicked()
+                        Keys.onMenuPressed: root.controller.openGroupMenu(row.entry, "album", header)
                         onClicked: root.toggleAlbum(row.entry.id)
                         TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.controller.openGroupMenu(row.entry, "album", header) }
                         background: Rectangle { color: header.visualFocus ? Theme.selected : header.hovered ? Theme.hover : Theme.surface; radius: Theme.dp(7); border.width: header.visualFocus ? 2 : 0; border.color: Theme.accent }
                         contentItem: RowLayout {
                             spacing: Theme.gap(12)
                             Icon { name: root.expandedAlbums.indexOf(row.entry.id) >= 0 ? "down" : "arrow"; color: Theme.muted; Layout.preferredWidth: Theme.dp(16); Layout.preferredHeight: Theme.dp(16) }
-                            CoverArt { artwork: row.entry.artwork || ""; artStyle: row.entry.artStyle || 0; radius: Theme.dp(6); Layout.preferredWidth: Theme.dp(54); Layout.preferredHeight: Theme.dp(54) }
+                            CoverArt { albumName: row.entry.name || ""; artwork: row.entry.artwork || ""; artStyle: row.entry.artStyle || 0; radius: Theme.dp(6); Layout.preferredWidth: Theme.dp(54); Layout.preferredHeight: Theme.dp(54) }
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0
                                 Text { text: row.entry.name || "Album"; color: Theme.text; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12); font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }

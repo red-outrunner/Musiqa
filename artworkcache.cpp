@@ -3,6 +3,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QPainter>
+#include <QPainterPath>
+#include <QLinearGradient>
 #include <QMutexLocker>
 #include <QQmlEngine>
 #include <QRegularExpression>
@@ -19,8 +22,93 @@ QString CacheManager::thumbnailDirectory()
 {
     return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/thumbnails";
 }
+namespace {
+QImage albumPrint(const QString &title, int edge)
+{
+    // A stable palette and a different set of contours for each album.
+    const auto seed = QCryptographicHash::hash(title.normalized(QString::NormalizationForm_C).toCaseFolded().toUtf8(), QCryptographicHash::Sha256);
+    const auto byte = [&](int i) { return quint8(seed.at(i)); };
+    const int hue = (byte(0) * 256 + byte(1)) % 360;
+    QImage image(edge, edge, QImage::Format_RGB32);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(edge / 512.0, edge / 512.0);
+    QLinearGradient sky(0, 0, 512, 512);
+    sky.setColorAt(0, QColor::fromHsv(hue, 130, 235));
+    sky.setColorAt(1, QColor::fromHsv((hue + 45) % 360, 175, 125));
+    p.fillRect(QRectF(0, 0, 512, 512), sky);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor::fromHsv((hue + 160) % 360, 80, 255));
+    const QPointF sun(100 + byte(2) * 1.2, 78 + byte(3) * 0.55);
+    const int radius = 48 + byte(4) % 68;
+    p.drawEllipse(sun, radius, radius);
+    for (int n = 0; n < 4; ++n) {
+        const int y = 180 + 66 * n;
+        QPainterPath ridge;
+        ridge.moveTo(0, y + byte(5 + n) / 3);
+        ridge.cubicTo(150, y - byte(10 + n), 325, y + byte(14 + n), 512, y - byte(18 + n) / 3);
+        ridge.lineTo(512, 512); ridge.lineTo(0, 512);
+        p.fillPath(ridge, QColor::fromHsv((hue + 25 + n * 9) % 360, 160, 155 - n * 32));
+    }
+    const auto words = title.simplified().split(' ', Qt::SkipEmptyParts);
+    if (!words.isEmpty()) {
+        const auto initials = (words.first().left(1) + (words.size() > 1 ? words.last().left(1) : QString())).toUpper();
+        QFont font; font.setBold(true); font.setPixelSize(edge < 100 ? 150 : 102);
+        p.setFont(font); p.setPen(QColor(255, 255, 255, 225));
+        p.drawText(QRectF(32, 280, 448, 210), Qt::AlignBottom | Qt::AlignLeft, initials);
+    }
+    return image;
+}
+
+// Three pairs of sliding box filters approximate a Gaussian in linear time.
+// Run on the image provider thread at a fixed size, independent of the screen.
+QImage blurCover(QImage image, int radius)
+{
+    if (!radius || image.isNull()) return image;
+    // Each pass transposes a square thumbnail. Reject malformed cache entries.
+    if (image.width() != image.height() || image.width() <= radius) return {};
+    image = image.convertToFormat(QImage::Format_RGB32);
+    const int edge = image.width(), span = 2 * radius + 1;
+    QImage next(image.size(), image.format());
+    if (next.isNull()) return {};
+    for (int pass = 0; pass < 6; ++pass) {
+        for (int y = 0; y < edge; ++y) {
+            const auto *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+            int r = 0, g = 0, b = 0;
+            for (int x = -radius; x <= radius; ++x) {
+                const auto pixel = row[qMax(x, 0)];
+                r += qRed(pixel); g += qGreen(pixel); b += qBlue(pixel);
+            }
+            for (int x = 0; x < edge; ++x) {
+                reinterpret_cast<QRgb *>(next.scanLine(x))[y] = qRgb(r / span, g / span, b / span);
+                const auto a = row[qMax(0, x - radius)], z = row[qMin(edge - 1, x + radius + 1)];
+                r += qRed(z) - qRed(a); g += qGreen(z) - qGreen(a); b += qBlue(z) - qBlue(a);
+            }
+        }
+        image.swap(next);
+    }
+    return image;
+}
+}
+
 QImage ArtworkProvider::requestImage(const QString &id, QSize *size, const QSize &requested)
 {
+    if (id.startsWith("backdrop/")) {
+        const int blur = qBound(0, id.section('/', 1, 1).toInt(), 100);
+        const auto source = id.section('/', 2);
+        if (source.startsWith("backdrop/")) return {};
+        const int edge = blur ? 256 : 896;
+        auto image = requestImage(source, nullptr, QSize(edge, edge));
+        if (image.isNull()) return {};
+        if (size) *size = image.size();
+        return blurCover(image, blur ? 1 + blur * 32 / 100 : 0);
+    }
+    if (id.startsWith("print/")) {
+        const auto name = QUrl::fromPercentEncoding(id.mid(6).toUtf8());
+        const int edge = qBound(64, requested.width(), 1024);
+        if (size) *size = QSize(edge, edge);
+        return albumPrint(name, edge);
+    }
     const QUrl url(QUrl::fromPercentEncoding(id.section('?', 0, 0).toUtf8()));
     if (!url.isLocalFile() && url.scheme() != "qrc") return {};
     const QString path = url.isLocalFile() ? url.toLocalFile() : ":" + url.path();

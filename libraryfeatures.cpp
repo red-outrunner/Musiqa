@@ -57,20 +57,22 @@ QVariantList TrackListModel::albumOptions() const
 QVariantList TrackListModel::smartPlaylists() const
 {
     int recent = 0, never = 0, rare = 0;
+    qint64 recentPlays = 0, rarePlays = 0;
     const qint64 since = QDateTime::currentMSecsSinceEpoch() - 30LL * 86400000;
     if (!m_workingSetLoaded) {
         const auto counts = m_database->smartCounts(); recent = counts.value("recent").toInt(); never = counts.value("never").toInt(); rare = counts.value("rare").toInt();
+        recentPlays = counts.value("recentPlays").toLongLong(); rarePlays = counts.value("rarePlays").toLongLong();
     }
     for (const auto &entry : m_tracks) {
         const auto track = entry.toMap();
         const auto count = track.value("playCount").toLongLong();
-        recent += track.value("addedAt").toLongLong() >= since;
+        if (track.value("addedAt").toLongLong() >= since) { ++recent; recentPlays += count; }
         never += count == 0;
-        rare += count > 0 && count < 5;
+        if (count > 0 && count < 5) { ++rare; rarePlays += count; }
     }
-    return {QVariantMap{{"id", "recent"}, {"name", tr("Recently added")}, {"description", tr("Discovered in the last 30 days, newest first.")}, {"icon", "clock"}, {"count", recent}},
-        QVariantMap{{"id", "never"}, {"name", tr("Never played")}, {"description", tr("Songs that haven't yet reached 50% playback.")}, {"icon", "music"}, {"count", never}},
-        QVariantMap{{"id", "rare"}, {"name", tr("Rarely played")}, {"description", tr("Rediscover songs with 1–4 qualified plays.")}, {"icon", "smart"}, {"count", rare}}};
+    return {QVariantMap{{"id", "recent"}, {"name", tr("Recently added")}, {"description", tr("Discovered in the last 30 days, newest first.")}, {"icon", "clock"}, {"count", recent}, {"playCount", recentPlays}},
+        QVariantMap{{"id", "never"}, {"name", tr("Never played")}, {"description", tr("Songs that haven't yet reached 50% playback.")}, {"icon", "music"}, {"count", never}, {"playCount", 0}},
+        QVariantMap{{"id", "rare"}, {"name", tr("Rarely played")}, {"description", tr("Rediscover songs with 1–4 qualified plays.")}, {"icon", "smart"}, {"count", rare}, {"playCount", rarePlays}}};
 }
 
 bool TrackListModel::renamePlaylist(const QString &id, const QString &name)

@@ -11,6 +11,7 @@
 
 class PlaybackWorker;
 class LyricsDocument;
+class Waveform;
 
 class PlaybackEngine : public QObject
 {
@@ -40,6 +41,8 @@ class PlaybackEngine : public QObject
     Q_PROPERTY(QString outputDeviceName READ outputDeviceName NOTIFY audioOutputChanged)
     Q_PROPERTY(QString replayGainMode READ replayGainMode WRITE setReplayGainMode NOTIFY replayGainChanged)
     Q_PROPERTY(QObject *lyrics READ lyrics CONSTANT)
+    Q_PROPERTY(QObject *waveform READ waveform CONSTANT)
+    Q_PROPERTY(bool waveformEnabled READ waveformEnabled WRITE setWaveformEnabled NOTIFY waveformEnabledChanged)
     Q_PROPERTY(bool economyMode READ economyMode WRITE setEconomyMode NOTIFY optionsChanged)
     Q_PROPERTY(bool pauseOnDisconnect READ pauseOnDisconnect WRITE setPauseOnDisconnect NOTIFY audioOutputChanged)
 public:
@@ -83,6 +86,9 @@ public:
     QString replayGainMode() const { return m_snapshot.replayGainMode; }
     void setReplayGainMode(const QString &mode);
     QObject *lyrics() const;
+    QObject *waveform() const;
+    bool waveformEnabled() const { return m_waveformEnabled; }
+    void setWaveformEnabled(bool enabled);
     bool economyMode() const { return m_snapshot.economyMode; }
     void setEconomyMode(bool enabled);
     bool pauseOnDisconnect() const { return m_pauseOnDisconnect; }
@@ -114,6 +120,7 @@ signals:
     void playbackStateChanged();
     void mediaStatusChanged();
     void seekableChanged();
+    void waveformEnabledChanged();
     void optionsChanged();
     void transitionChanged();
     void sleepChanged();
@@ -142,6 +149,8 @@ private:
     QThread m_audioThread;
     PlaybackWorker *m_worker = nullptr;
     LyricsDocument *m_lyrics = nullptr;
+    Waveform *m_waveform = nullptr;
+    bool m_waveformEnabled = false;
     PlaybackSnapshot m_snapshot;
     QElapsedTimer m_snapshotAge;
     bool m_checkpointing = false;

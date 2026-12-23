@@ -8,7 +8,6 @@ Dialog {
     required property var controller
     readonly property var library: controller.libraryBackend
     property string editingId: ""
-    property string deletingId: ""
     objectName: "queueManagerDialog"
     title: "Queues · " + library.savedQueues.length + " / 4"
     modal: true
@@ -19,7 +18,6 @@ Dialog {
     font: Theme.controlFont
     standardButtons: Dialog.Close
     background: Rectangle { color: Theme.surface; radius: Theme.dp(12); border.color: Theme.border }
-    function confirmRemoval(id) { deletingId = id; deleteDialog.open(); }
     function begin() { controller.persistSession(); open(); }
     contentItem: ScrollView {
         id: scroll
@@ -64,7 +62,7 @@ Dialog {
                             objectName: "deleteSavedQueue" + row.index
                             symbol: "close"; label: "Delete queue"
                             enabled: root.library.savedQueues.length > 1
-                            onClicked: root.confirmRemoval(row.modelData.id)
+                            onClicked: root.controller.confirmQueueRemoval(row.modelData.id)
                         }
                     }
                 }
@@ -82,7 +80,7 @@ Dialog {
             ActionButton {
                 objectName: "removeOtherQueuesButton"; text: "Remove other queues…"; primary: false
                 Layout.fillWidth: true; enabled: root.library.savedQueues.length > 1
-                onClicked: { root.deletingId = ""; deleteDialog.open(); }
+                onClicked: root.controller.confirmQueueRemoval("")
             }
         }
     }
@@ -101,29 +99,6 @@ Dialog {
         onAccepted: {
             if (root.editingId) root.library.renameQueue(root.editingId, queueName.text);
             else root.controller.createSavedQueue(queueName.text);
-        }
-    }
-    Dialog {
-        id: deleteDialog
-        objectName: "deleteSavedQueueDialog"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(Theme.dp(420), parent.width - Theme.gap(24))
-        height: Math.min(Theme.dp(200) + Theme.textPixels * 6, parent.height - Theme.gap(24))
-        title: root.deletingId ? "Delete queue?" : "Remove other queues?"
-        modal: true
-        font: Theme.controlFont
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        background: Rectangle { color: Theme.surface; radius: Theme.dp(10); border.color: Theme.border }
-        contentItem: ScrollView {
-            id: deleteScroll
-            contentWidth: availableWidth
-            clip: true
-            Text { width: deleteScroll.availableWidth; text: "The queue entries will be removed. Your audio files and playlists are kept."; color: Theme.text; font: Theme.controlFont; wrapMode: Text.WordWrap }
-        }
-        onAccepted: {
-            if (root.deletingId) root.controller.deleteSavedQueue(root.deletingId);
-            else { root.controller.persistSession(); root.library.removeOtherQueues(); }
         }
     }
 }

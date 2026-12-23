@@ -1,4 +1,5 @@
 #include "audiomixer.h"
+#include "waveform.h"
 #include "replaygain.h"
 #include "taglibpath.h"
 #include <audioproperties.h>
@@ -94,10 +95,14 @@ PcmTrack::PcmTrack(const QUrl &source, const QAudioFormat &pcmFormat)
 {
     m_start.setSingleShot(true);
     connect(&m_start, &QTimer::timeout, this, &PcmTrack::startDecoder);
-    connect(&m_replayGainReader, &QFutureWatcher<QVariantMap>::finished, this, [this] { replayGainInfo = m_replayGainReader.result(); emit ready(); });
+    connect(&m_replayGainReader, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        if (m_replayGainReader.isCanceled() || !m_replayGainReader.isFinished()) return;
+        replayGainInfo = m_replayGainReader.result();
+        emit ready();
+    });
 }
 
-PcmTrack::~PcmTrack() { cancelDecode(); }
+PcmTrack::~PcmTrack() { m_replayGainReader.cancel(); cancelDecode(); }
 
 void PcmTrack::cancelDecode()
 {
@@ -126,6 +131,13 @@ void PcmTrack::setInfo(const QVariantMap &info)
 }
 void PcmTrack::loadReplayGain(const QString &mode)
 {
+    if (mode != "track" && mode != "album") {
+        m_replayGainReader.cancel();
+        m_gainMode.clear();
+        m_requestedFiles.clear();
+        replayGainInfo.clear();
+        return;
+    }
     if (!url.isLocalFile()) return;
     QStringList files{url.toLocalFile()};
     if (mode == "album") {
@@ -138,13 +150,32 @@ void PcmTrack::loadReplayGain(const QString &mode)
     m_gainMode = mode;
     m_requestedFiles = files;
     replayGainInfo.clear();
-    m_replayGainReader.setFuture(QtConcurrent::run([files, mode] {
+    m_replayGainReader.cancel();
+    m_replayGainReader.setFuture(QtConcurrent::run([files, mode](QPromise<QVariantMap> &promise) {
         for (const auto &file : files) {
+            if (promise.isCanceled()) return;
             const auto tags = ReplayGain::read(file, mode);
-            if (tags.contains(mode + "Gain")) return tags;
+            if (tags.contains(mode + "Gain")) { promise.addResult(tags); return; }
         }
-        return QVariantMap{};
+        promise.addResult(QVariantMap{});
     }));
+}
+
+void PcmTrack::setWaveformEnabled(bool enabled)
+{
+    if (enabled == m_waveformEnabled) return;
+    m_waveformEnabled = enabled;
+    waveform.clear();
+    if (!enabled || !streaming()) return;
+    // Include already buffered audio, even when paused. Reading the ring directly
+    // avoids asking the decoder to fill ahead or changing the playback position.
+    for (qint64 frame = m_first; frame < m_frames;) {
+        const auto offset = (frame - m_origin) % m_capacity;
+        const auto count = qMin(m_frames - frame, m_capacity - offset);
+        Waveform::measure(waveform, m_pcm.constData() + offset * format.bytesPerFrame(),
+                          int(count), format.channelCount(), frame, durationFrames());
+        frame += count;
+    }
 }
 
 bool PcmTrack::append(const char *data, qint64 bytes)
@@ -157,6 +188,8 @@ bool PcmTrack::append(const char *data, qint64 bytes)
         m_pcm.append(data, bytes);
     } else {
         if (count > m_capacity) return false;
+        if (m_waveformEnabled)
+            Waveform::measure(waveform, data, int(count), format.channelCount(), m_frames, m_estimatedFrames);
         const auto offset = (m_frames - m_origin) % m_capacity * stride;
         const auto first = qMin(bytes, m_capacity * stride - offset);
         if (m_pcm.size() < offset + first) m_pcm.resize(offset + first);

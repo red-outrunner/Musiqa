@@ -9,6 +9,7 @@
 #include <tpropertymap.h>
 
 #include "equalizer.h"
+#include "waveform.h"
 #include "lyricsdocument.h"
 #include "playbackengine.h"
 #include "playbackworker.h"
@@ -93,6 +94,83 @@ private slots:
         for (int i = 0; i < 20; ++i) emit worker.positionChanged();
         QCOMPARE(updates.size(), 20);
     }
+    void waveformsRequireOptInAndStopWithoutInterruptingTheTrack()
+    {
+        const auto path = m_settings.filePath("waveform-toggle.wav");
+        QVERIFY(makeWave(path));
+        const auto source = QUrl::fromLocalFile(path);
+        QVariantMap saved;
+        {
+            PlaybackEngine engine;
+            auto *model = qobject_cast<Waveform *>(engine.waveform()); QVERIFY(model);
+            QVERIFY(!engine.waveformEnabled());
+            engine.setSource(source);
+            QTRY_COMPARE(engine.mediaStatus(), QMediaPlayer::LoadedMedia);
+            QVERIFY(model->levels().isEmpty() && !model->available());
+            model->generate();
+            QVERIFY(!model->scanning());
+            const auto position = engine.position();
+            engine.setWaveformEnabled(true);
+            QCOMPARE(model->levels().size(), Waveform::bins);
+            if (model->available()) {
+                model->generate();
+                QVERIFY(model->scanning());
+            }
+            engine.setWaveformEnabled(false);
+            QVERIFY(!model->scanning() && !model->available() && model->levels().isEmpty());
+            QCOMPARE(engine.position(), position);
+            QCOMPARE(engine.source(), source);
+            engine.setWaveformEnabled(true);
+            saved = engine.exportOptions();
+            QVERIFY(saved.value("waveformEnabled").toBool());
+        }
+        PlaybackEngine restored;
+        QVERIFY(restored.waveformEnabled());
+        auto invalid = saved; invalid["waveformEnabled"] = "false";
+        QVERIFY(!restored.importOptions(invalid));
+        QVERIFY(restored.waveformEnabled());
+        auto legacy = saved; legacy.remove("waveformEnabled");
+        QVERIFY(restored.importOptions(legacy));
+        QVERIFY(!restored.waveformEnabled());
+        QVERIFY(restored.importOptions(saved));
+        QVERIFY(restored.waveformEnabled());
+        restored.setWaveformEnabled(false);
+        QVERIFY(!QSettings().value("playback/waveformEnabled").toBool());
+    }
+
+    void waveformTracksOnlyDecodedRangesAndCancels()
+    {
+        QByteArray levels;
+        const float audio[] = {0, 0, 0.25f, -0.25f, 1, -1};
+        Waveform::measure(levels, reinterpret_cast<const char *>(audio), 3, 2, 10, Waveform::bins);
+        QCOMPARE(levels.size(), Waveform::bins);
+        QCOMPARE(levels.at(9), char(0));
+        QCOMPARE(levels.at(10), char(1));
+        QVERIFY(quint8(levels.at(11)) > 100 && quint8(levels.at(11)) < 160);
+        QCOMPARE(quint8(levels.at(12)), quint8(255));
+        QCOMPARE(levels.at(13), char(0));
+        const auto path = m_settings.filePath("analysis.wav");
+        QVERIFY(makeWave(path));
+        Waveform model;
+        const auto url = QUrl::fromLocalFile(path);
+        model.update(url, 1000, levels);
+        QCOMPARE(model.levels().at(12).toInt(), 255);
+        QVERIFY(!model.scanning());
+        if (!model.available()) return;
+        model.generate();
+        QVERIFY(model.scanning());
+        model.update({}, 0, {});
+        QVERIFY(!model.scanning() && model.levels().isEmpty());
+        model.update(url, 1000, {});
+        model.generate();
+        QTRY_VERIFY_WITH_TIMEOUT(model.complete(), 6000);
+        QCOMPARE(model.levels().size(), Waveform::bins);
+        for (const auto &level : model.levels()) QCOMPARE(level.toInt(), 1);
+        model.update({}, 0, {});
+        model.update(url, 1000, {});
+        QVERIFY(model.complete() && !model.scanning());
+    }
+
     void rollingBufferBoundsSeekAndCancellation()
     {
         constexpr int rate = 48000;
@@ -136,6 +214,15 @@ private slots:
             QVERIFY(track.frames() - track.firstFrame() <= 20 * rate);
         }
         QVERIFY(track.firstFrame() > 0);
+        QVERIFY(track.waveform.isEmpty());
+        const auto buffered = track.frames();
+        track.setWaveformEnabled(true);
+        QCOMPARE(track.waveform.size(), Waveform::bins);
+        QCOMPARE(track.waveform.front(), char(0));
+        QVERIFY(track.waveform.at(31 * Waveform::bins / 90) != 0);
+        QCOMPARE(track.frames(), buffered);
+        track.setWaveformEnabled(false);
+        QVERIFY(track.waveform.isEmpty());
         QVERIFY(track.readFrames(0, 1).isEmpty());
         // Trigger a refill that would evict the rewind point before playback.
         const int rewindSecond = int(track.firstFrame() / rate) + 1;
@@ -339,6 +426,12 @@ private slots:
         QTRY_COMPARE(ready.size(), 2);
         QCOMPARE(voice.replayGainInfo.value("albumGain").toDouble(), -3.0);
         QVERIFY(!voice.replayGainInfo.contains("trackGain"));
+        voice.loadReplayGain("track");
+        voice.loadReplayGain("off");
+        voice.setInfo({{"albumFiles", QStringList{QUrl::fromLocalFile(file).toString()}}});
+        QTest::qWait(100);
+        QCOMPARE(ready.size(), 2);
+        QVERIFY(voice.replayGainInfo.isEmpty());
         QVERIFY(original.open(QIODevice::ReadOnly)); QCOMPARE(original.readAll(), bytes);
     }
     void replayGainChangesSamplesPerVoiceAndRampsWithoutRestarting()

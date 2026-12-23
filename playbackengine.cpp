@@ -1,6 +1,7 @@
 #include "playbackengine.h"
 #include "playbackworker.h"
 #include "lyricsdocument.h"
+#include "waveform.h"
 #include <QCoreApplication>
 #include <QEvent>
 #include <QScopedValueRollback>
@@ -44,10 +45,14 @@ QVariantList curveValues(const QVector<double> &curve)
 }
 }
 
+QObject *PlaybackEngine::waveform() const { return m_waveform; }
+
 PlaybackEngine::PlaybackEngine(QObject *parent) : QObject(parent), m_controls(this)
 {
     qRegisterMetaType<PlaybackSnapshot>();
     m_lyrics = new LyricsDocument(this);
+    m_waveform = new Waveform(this);
+    m_waveformEnabled = m_settings.value("playback/waveformEnabled", false).toBool();
     m_worker = new PlaybackWorker;
     m_worker->moveToThread(&m_audioThread);
     m_audioThread.setObjectName(QStringLiteral("Musica audio"));
@@ -105,6 +110,7 @@ PlaybackEngine::PlaybackEngine(QObject *parent) : QObject(parent), m_controls(th
     if (!validDeviceKey(m_outputDeviceId)) m_outputDeviceId.clear();
     m_settings.remove("playback/quantize");
     dispatch([this, gapless, crossfade, crossfadeOnSkip, seconds, equalizer, preset, count, custom, outputMode, replayGainMode] {
+        m_worker->setWaveformEnabled(m_waveformEnabled);
         m_worker->setGaplessEnabled(gapless);
         m_worker->setCrossfadeEnabled(crossfade);
         m_worker->setCrossfadeOnSkip(crossfadeOnSkip);
@@ -148,6 +154,7 @@ void PlaybackEngine::applySnapshot(const PlaybackSnapshot &state)
     if (state.revision <= m_snapshot.revision) return;
     const auto old = m_snapshot;
     m_snapshot = state;
+    if (m_waveformEnabled) m_waveform->update(state.source, state.duration, state.waveform);
     m_snapshotAge.start();
     if (old.entryId != state.entryId) emit entryIdChanged();
     if (old.source != state.source) emit sourceChanged();
@@ -291,6 +298,16 @@ void PlaybackEngine::recoverAudioOutput()
     updateOutputDevice();
     dispatch([this] { m_worker->recoverAudioOutput(); });
 }
+void PlaybackEngine::setWaveformEnabled(bool enabled)
+{
+    if (enabled == m_waveformEnabled) return;
+    m_waveformEnabled = enabled;
+    if (!enabled) m_waveform->update({}, 0, {}); // Cancel analysis and clear the visible levels.
+    dispatch([this, enabled] { m_worker->setWaveformEnabled(enabled); });
+    m_settings.setValue("playback/waveformEnabled", enabled);
+    emit waveformEnabledChanged();
+}
+
 void PlaybackEngine::setEconomyMode(bool enabled)
 {
     if (enabled == economyMode()) return;
@@ -298,7 +315,7 @@ void PlaybackEngine::setEconomyMode(bool enabled)
 }
 QVariantMap PlaybackEngine::exportOptions() const
 {
-    return {{"gapless", gaplessEnabled()}, {"crossfade", crossfadeEnabled()}, {"crossfadeOnSkip", crossfadeOnSkip()},
+    return {{"waveformEnabled", waveformEnabled()}, {"gapless", gaplessEnabled()}, {"crossfade", crossfadeEnabled()}, {"crossfadeOnSkip", crossfadeOnSkip()},
         {"crossfadeSeconds", crossfadeSeconds()}, {"equalizerEnabled", equalizerEnabled()}, {"equalizerPreset", equalizerPreset()},
         {"equalizerBandCount", equalizerBandCount()}, {"equalizerCustomGains", curveValues(m_snapshot.equalizerCustomGains)},
         {"outputMode", outputMode()}, {"outputDeviceId", m_outputDeviceId}, {"replayGainMode", replayGainMode()}};
@@ -316,7 +333,8 @@ bool PlaybackEngine::importOptions(const QVariantMap &options)
     for (const auto &key : required) if (!options.contains(key)) return false;
     for (const auto &key : {QStringLiteral("gapless"), QStringLiteral("crossfade"), QStringLiteral("equalizerEnabled")})
         if (options.value(key).metaType().id() != QMetaType::Bool) return false;
-    if (options.contains("crossfadeOnSkip") && options.value("crossfadeOnSkip").metaType().id() != QMetaType::Bool) return false;
+    for (const auto &key : {QStringLiteral("crossfadeOnSkip"), QStringLiteral("waveformEnabled")})
+        if (options.contains(key) && options.value(key).metaType().id() != QMetaType::Bool) return false;
     for (const auto &key : {QStringLiteral("equalizerPreset"), QStringLiteral("outputMode"), QStringLiteral("outputDeviceId")})
         if (options.contains(key) && options.value(key).metaType().id() != QMetaType::QString) return false;
     bool valid = false; const double seconds = options.value("crossfadeSeconds").toDouble(&valid);
@@ -338,6 +356,7 @@ bool PlaybackEngine::importOptions(const QVariantMap &options)
     setGaplessEnabled(options.value("gapless").toBool());
     setCrossfadeSeconds(seconds); setCrossfadeEnabled(options.value("crossfade").toBool());
     setCrossfadeOnSkip(options.value("crossfadeOnSkip", false).toBool());
+    setWaveformEnabled(options.value("waveformEnabled", false).toBool());
     dispatch([this, count, custom, preset] {
         m_worker->setEqualizerBandCount(count); m_worker->setEqualizerCustomGains(custom); m_worker->setEqualizerPreset(preset);
     }); saveEqualizerOptions(); setEqualizerEnabled(options.value("equalizerEnabled").toBool());

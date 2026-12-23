@@ -15,6 +15,7 @@
         <file>components/QueueManagerDialog.qml</file>
         <file>components/QueuePlaylistDialog.qml</file>
         <file>components/PlaybackSlider.qml</file>
+        <file>components/PlayOrder.qml</file>
         <file>components/PlayerBar.qml</file>
         <file>components/ArtistLinks.qml</file>
         <file>components/AboutDialog.qml</file>
@@ -22,6 +23,7 @@
         <file>components/KeyboardSettings.qml</file>
         <file>components/CacheSettings.qml</file>
         <file>components/DisplaySettingsDialog.qml</file>
+        <file>components/AppearanceControls.qml</file>
         <file>components/DesktopSettings.qml</file>
         <file>components/PlaylistMigrationDialog.qml</file>
         <file>components/Icon.qml</file>
@@ -51,6 +53,7 @@
         <file>components/OverviewPane.qml</file>
         <file>components/AdvancedSearchDialog.qml</file>
         <file>components/SongColumnsDialog.qml</file>
+        <file>components/SongGallery.qml</file>
         <file>assets/cover-0.svg</file>
         <file>assets/cover-1.svg</file>
         <file>assets/cover-2.svg</file>
