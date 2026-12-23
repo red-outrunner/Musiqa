@@ -19,6 +19,7 @@ Dialog {
     font: Theme.controlFont
     standardButtons: Dialog.Close
     background: Rectangle { color: Theme.surface; radius: Theme.dp(12); border.color: Theme.border }
+    function confirmRemoval(id) { deletingId = id; deleteDialog.open(); }
     function begin() { controller.persistSession(); open(); }
     contentItem: ScrollView {
         id: scroll
@@ -63,7 +64,7 @@ Dialog {
                             objectName: "deleteSavedQueue" + row.index
                             symbol: "close"; label: "Delete queue"
                             enabled: root.library.savedQueues.length > 1
-                            onClicked: { root.deletingId = row.modelData.id; deleteDialog.open(); }
+                            onClicked: root.confirmRemoval(row.modelData.id)
                         }
                     }
                 }

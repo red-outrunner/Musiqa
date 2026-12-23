@@ -64,9 +64,10 @@ Dialog {
             ComboBox {
                 objectName: "appearanceThemeBox"
                 Layout.fillWidth: true
-                model: ["Teal dark", "Teal light"]
-                currentIndex: Theme.preferences.theme === "light" ? 1 : 0
-                onActivated: function(index) { Theme.preferences.theme = index === 1 ? "light" : "dark"; }
+                model: ["Teal dark", "Teal light", "Absolute dark", "Bohemian light", "Midnight indigo"]
+                readonly property var keys: ["dark", "light", "black", "boho", "indigo"]
+                currentIndex: keys.indexOf(Theme.preferences.theme)
+                onActivated: function(index) { Theme.preferences.theme = keys[index]; }
                 Accessible.name: "Color theme"
             }
             CheckBox {
@@ -78,7 +79,7 @@ Dialog {
                 onToggled: Theme.preferences.artworkColors = checked
                 font: Theme.controlFont
             }
-            Text { text: "Turn this off to return to teal. Songs without artwork use the normal teal theme."; color: Theme.secondary; wrapMode: Text.WordWrap; font: Theme.controlFont; Layout.fillWidth: true }
+            Text { text: "Songs without artwork use the selected theme’s accent."; color: Theme.secondary; wrapMode: Text.WordWrap; font: Theme.controlFont; Layout.fillWidth: true }
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
             Label { id: playbackSection; text: "Playback · keyboard seeking"; color: Theme.text; font: Qt.font({family: Theme.preferences.fontFamily, pointSize: Theme.pointSize, bold: true}) }
             RowLayout {

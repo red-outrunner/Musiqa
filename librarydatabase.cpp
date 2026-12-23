@@ -308,7 +308,11 @@ QStringList LibraryDatabase::ids(const QString &kind, const LibraryQuery &filter
     }
     const bool descending = filter.sortDirection.isEmpty() ? filter.sort == "plays" || filter.sort == "added" : filter.sortDirection == "descending";
     const auto direction = descending ? QStringLiteral(" DESC") : QStringLiteral(" ASC");
-    if (filter.sort == "plays" || filter.sort == "rare") statement += " ORDER BY plays" + direction + ",trank,pos";
+    if (filter.sort == "plays" || filter.sort == "rare") {
+        const QString plays = kind == "song" ? QStringLiteral("plays")
+            : QStringLiteral("coalesce((SELECT sum(s.plays) FROM membership m JOIN entries s ON s.kind='song' AND s.id=m.songid WHERE m.kind=entries.kind AND m.groupid=entries.id),0)");
+        statement += " ORDER BY " + plays + direction + ",trank,pos";
+    }
     else if (filter.sort == "added") statement += " ORDER BY added" + direction + ",pos";
     else if (filter.sort == "count" || filter.sort == "duration") statement += " ORDER BY " + QString(filter.sort == "count" ? "trackcount" : "duration") + direction + ",nrank,pos";
     else if (filter.sort == "order") { statement += " ORDER BY (SELECT ord FROM membership WHERE kind='playlist' AND groupid=? AND songid=entries.id)" + direction + ",pos"; values.append(filter.collectionId); }

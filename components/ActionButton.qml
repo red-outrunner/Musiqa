@@ -5,6 +5,8 @@ import QtQuick.Layouts
 
 Button {
     id: root
+    Keys.onReturnPressed: clicked()
+    Keys.onEnterPressed: clicked()
     font: Theme.controlFont
     property string symbol: ""
     property bool primary: true

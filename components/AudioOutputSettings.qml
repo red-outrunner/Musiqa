@@ -54,7 +54,7 @@ ColumnLayout {
     }
     Text {
         Layout.fillWidth: true
-        text: "Uses existing ReplayGain tags only. Album mode falls back to track gain when album gain is missing. Peak tags help prevent clipping. Untagged songs stay unchanged; no library analysis or scan is started."
+        text: "Uses existing ReplayGain tags only. Track mode reads the song’s tags. Album mode looks for album gain within the same album. Peak tags help prevent clipping. Untagged songs stay unchanged; no library analysis or scan is started."
         wrapMode: Text.WordWrap; color: Theme.muted; font: Theme.controlFont
     }
 }

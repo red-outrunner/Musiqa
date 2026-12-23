@@ -152,9 +152,10 @@ Flickable {
         Text { text: "Recent listening"; color: Theme.text; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(17); font.weight: Font.DemiBold }
         Text { visible: !(root.statistics.recent || []).length; text: "Press play to start your listening history."; color: Theme.muted; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12)}
         Repeater {
-            model: root.statistics.recent || []
+            model: (root.statistics.recent || []).length
             delegate: ItemDelegate {
-                required property var modelData
+                required property int index
+                readonly property var modelData: (root.statistics.recent || [])[index] || ({})
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.rowHeight(55)
                 onClicked: root.playTrack(modelData)

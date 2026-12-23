@@ -19,7 +19,7 @@ public:
     ~PcmTrack() override;
     void decode();
     void setInfo(const QVariantMap &info);
-    void loadReplayGain();
+    void loadReplayGain(const QString &mode);
     QVariantMap replayGainInfo;
     bool append(const char *data, qint64 bytes);
     QByteArray readFrames(qint64 position, int count);
@@ -39,7 +39,9 @@ private:
     QByteArray m_decodeError;
     qint64 m_frames = 0;
     qint64 m_estimatedFrames = 0;
-    bool m_replayGainRequested = false;
+    QString m_gainMode;
+    QStringList m_albumFiles;
+    QStringList m_requestedFiles;
     QFutureWatcher<QVariantMap> m_replayGainReader;
 };
 

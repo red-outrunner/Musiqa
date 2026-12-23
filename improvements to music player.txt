@@ -1,0 +1,20 @@
+when on now playing screen the bottom bar should auto hide or just when I press the now playing on bottom bar it shifts to the now playing section moving with the controls to the now playing part of the screen
+
+listening dashboard on recently listening the songs on the list their cover art keeps flickering like it keeps loading art covers
+
+the musica. title next to logo when adjusting side bar must be size flexible when [screenshot the overlay]
+
+the teal light kinda too bright so turn it down a bit and add some other 3 different themes [absolute dark, another light mode variant bohemian colors, any recommended]
+
+sort in all pages must have sort by :{most played/least played}, sort in rarely played the rare sort optimize it..
+in some pages all the playlists in smart playlists have a problem of when users scroll to find a song if it is at the bottom after a few seconds the page just automatically goes back to top then again have to scroll again
+
+now playing queue improvements : 1. have an x button to close or remove queue on the box of the name of queue
+
+show time in fullscreen nowplaying at the bottom of the screen
+
+I saw on my task manager that the app keeps writing to disk up to 2.0Mib/s frequently why is that so look through the app and tell me why.
+
+To help out users who are keyboard focused more than use of mouse I found out the app is less supportive for them I used tab to highlight Albums enter did not work when I press or any thing when I highlight it does not enter with any button for keyboard centric users are 100% left out even volume slider small things for them
+
+for replay gains only conduct a search for that song if user selcted track the scan album if user selcted album

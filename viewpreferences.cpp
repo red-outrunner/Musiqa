@@ -39,11 +39,11 @@ QVariantMap checkedState(const QVariantMap &input)
     }
     result["version"] = 1; result["pages"] = accepted;
     const auto last = input.value("lastKey").toString(); if (accepted.contains(last)) result["lastKey"] = last;
-    for (const auto &key : {"albumSortKey", "artistSortKey", "genreSortKey"}) {
+    for (const auto &key : {"playlistSortKey", "albumSortKey", "artistSortKey", "genreSortKey"}) {
         const auto value = input.value(key).toString();
-        if (QStringList{"title", "artist", "name", "added", "count", "duration"}.contains(value)) result[key] = value;
+        if (QStringList{"title", "artist", "name", "added", "count", "duration", "plays", "rare"}.contains(value)) result[key] = value;
     }
-    for (const auto &key : {"albumSortDescending", "artistSortDescending", "genreSortDescending"}) result[key] = input.value(key).toBool();
+    for (const auto &key : {"playlistSortDescending", "albumSortDescending", "artistSortDescending", "genreSortDescending"}) result[key] = input.value(key).toBool();
     for (const auto &key : {"albumViewStyle", "artistViewStyle"}) result[key] = input.value(key).toString() == "list" ? "list" : "grid";
     result["artworkSize"] = qBound(150, input.value("artworkSize", 220).toInt(), 320);
     result["sidebarSize"] = qBound(160, input.value("sidebarSize", 222).toInt(), 340);

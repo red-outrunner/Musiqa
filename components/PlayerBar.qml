@@ -187,6 +187,8 @@ Rectangle {
                 from: 0; to: 1; value: root.library.volume
                 onMoved: { root.library.volume = value; root.controller.muted = false; }
                 Accessible.name: "Volume"
+                focusPolicy: Qt.StrongFocus
+                stepSize: 0.02
             }
             Item { Layout.fillWidth: root.stacked }
         }

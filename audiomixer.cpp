@@ -27,14 +27,33 @@ PcmTrack::~PcmTrack()
 void PcmTrack::setInfo(const QVariantMap &info)
 {
     if (info.value("duration").toLongLong() > 0) m_estimatedFrames = info.value("duration").toLongLong() * format.sampleRate() / 1000;
+    if (info.contains("albumFiles")) {
+        m_albumFiles = info.value("albumFiles").toStringList();
+        if (m_gainMode == "album") loadReplayGain(m_gainMode);
+    }
     if (info.contains("replayGain")) replayGainInfo = info.value("replayGain").toMap();
 }
-void PcmTrack::loadReplayGain()
+void PcmTrack::loadReplayGain(const QString &mode)
 {
-    if (m_replayGainRequested || !url.isLocalFile()) return;
-    m_replayGainRequested = true;
-    const auto file = url.toLocalFile();
-    m_replayGainReader.setFuture(QtConcurrent::run([file] { return ReplayGain::read(file); }));
+    if (!url.isLocalFile()) return;
+    QStringList files{url.toLocalFile()};
+    if (mode == "album") {
+        for (const auto &source : m_albumFiles) {
+            const auto path = QUrl(source).toLocalFile();
+            if (!path.isEmpty() && path != files.first()) files.append(path);
+        }
+    }
+    if (mode == m_gainMode && files == m_requestedFiles) return;
+    m_gainMode = mode;
+    m_requestedFiles = files;
+    replayGainInfo.clear();
+    m_replayGainReader.setFuture(QtConcurrent::run([files, mode] {
+        for (const auto &file : files) {
+            const auto tags = ReplayGain::read(file, mode);
+            if (tags.contains(mode + "Gain")) return tags;
+        }
+        return QVariantMap{};
+    }));
 }
 
 bool PcmTrack::append(const char *data, qint64 bytes)

@@ -1104,7 +1104,18 @@ private slots:
         QSignalSpy scanning(library, &TrackListModel::scanningChanged);
         QTest::qWait(80); QCOMPARE(library->trackCount(), 3); QCOMPARE(scanning.size(), 0);
         QVERIFY(!window->findChild<QObject *>("hero"));
-        click(window, "navAlbums"); QTest::qWait(60);
+        auto *albumsButton = findItem(window->contentItem(), "navAlbums");
+        QVERIFY(albumsButton);
+        auto *volume = findItem(window->contentItem(), "volumeSlider");
+        QVERIFY(volume);
+        library->setVolume(0.5);
+        volume->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_VERIFY(library->volume() > 0.5);
+        albumsButton->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(window->property("activePage").toString(), QString("Albums"));
+        QTest::qWait(60);
         auto *card = findItem(window->contentItem(), "groupCard0"); QVERIFY(card);
         const auto rightClick = [&] {
             card = findItem(window->contentItem(), "groupCard0");
@@ -1520,7 +1531,8 @@ private slots:
         player->setCrossfadeSeconds(2);
         window->grabWindow().save(QCoreApplication::applicationDirPath() + "/musica-transition-controls.png");
         QMetaObject::invokeMethod(window->findChild<QObject *>("playbackOptions"), "close");
-        QTest::qWait(150); // The upcoming local file is prebuffered by the normal queue preparation.
+        // Wait for audible progress. Decoder startup can exceed 150 ms.
+        QTRY_VERIFY(player->position() >= 800);
         const auto beforeSkip = player->entryId();
         QVERIFY(QMetaObject::invokeMethod(window, "nextTrack", Q_ARG(QVariant, false)));
         QVERIFY(player->entryId() != beforeSkip); QTRY_VERIFY(player->crossfading());
@@ -2207,6 +2219,11 @@ private slots:
         settings.setValue("history/recent", QVariantList{QVariantMap{{"fileUrl", urls[1]}, {"at", now}, {"ms", 120000LL}, {"qualified", true}}});
         settings.sync();
         TrackListModel library(config, true); QTRY_VERIFY(library.libraryReady() && !library.scanning());
+        auto *artists = library.artists();
+        artists->setSortKey("plays");
+        QCOMPARE(artists->get(0).value("name").toString(), QString("C"));
+        artists->setSortKey("rare");
+        QCOMPARE(artists->get(0).value("name").toString(), QString("A"));
         auto *songs = library.songs(); songs->setCollectionKind("smart"); songs->setCollectionId("recent"); songs->setSortKey("Added");
         QCOMPARE(songs->count(), 2); QCOMPARE(songs->get(0).value("fileUrl").toString(), urls[0]);
         songs->setCollectionId("never"); QCOMPARE(songs->count(), 1); QCOMPARE(songs->get(0).value("fileUrl").toString(), urls[0]);
@@ -2835,6 +2852,10 @@ private slots:
             settings.setArtwork(QUrl::fromLocalFile(cover)); QTest::qWait(40); QCOMPARE(settings.accentColor(), teal);
             settings.setArtworkColors(true); QTRY_VERIFY(settings.accentColor() != teal);
             const auto dark = settings.accentColor();
+            for (const auto &theme : {"black", "boho", "indigo"}) {
+                settings.setTheme(theme);
+                QCOMPARE(settings.theme(), QString(theme));
+            }
             settings.setTheme("light"); QVERIFY(settings.accentColor() != dark);
             settings.setArtwork(QUrl()); QCOMPARE(settings.accentColor(), QColor("#006c67"));
             settings.setArtworkColors(false); settings.setSeekSeconds(2); QCOMPARE(settings.seekSeconds(), 5);
@@ -3184,6 +3205,7 @@ private slots:
         QTRY_VERIFY(window->property("fullscreenNowPlaying").toBool()); QTRY_COMPARE(window->visibility(), QWindow::FullScreen);
         pane = findItem(window->contentItem(), "nowPlayingPane"); QVERIFY(pane);
         QVERIFY(window->property("nowPlayingOpen").toBool()); QVERIFY(!bar->isVisible() && !sidebar->isVisible());
+        QTRY_VERIFY(findItem(window->contentItem(), "fullscreenClock")->isVisible());
         QTRY_COMPARE(pane->width(), qreal(window->width())); QTRY_COMPARE(pane->height(), qreal(window->height()));
         QCOMPARE(pane->mapToScene(QPointF()), QPointF());
         QCOMPARE(qmlList(window, "queueItems"), queue); QCOMPARE(window->property("currentQueueId"), id);
@@ -3198,7 +3220,7 @@ private slots:
         click(window, "nowPlayingPlayPauseButton"); QTRY_COMPARE(player->playbackState(), QMediaPlayer::PausedState);
         QTest::keyClick(window, Qt::Key_F11);
         QTRY_COMPARE(window->visibility(), QWindow::Windowed); QVERIFY(!window->property("fullscreenNowPlaying").toBool());
-        QVERIFY(window->property("nowPlayingOpen").toBool() && bar->isVisible() && sidebar->isVisible());
+        QVERIFY(window->property("nowPlayingOpen").toBool() && !bar->isVisible() && sidebar->isVisible());
         click(window, "nowPlayingFullscreenButton"); QTRY_COMPARE(window->visibility(), QWindow::FullScreen);
         QTest::keyClick(window, Qt::Key_Escape); QTRY_COMPARE(window->visibility(), QWindow::Windowed);
         QVERIFY(window->property("nowPlayingOpen").toBool());

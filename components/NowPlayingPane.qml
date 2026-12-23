@@ -131,7 +131,7 @@ Rectangle {
         anchors {
             fill: parent
             leftMargin: Theme.gap(24); rightMargin: Theme.gap(24)
-            topMargin: Theme.controlHeight(80); bottomMargin: Theme.gap(20)
+            topMargin: Theme.controlHeight(80); bottomMargin: root.fullscreen ? clock.height + Theme.gap(16) : Theme.gap(20)
         }
         clip: true
         contentWidth: width
@@ -245,6 +245,8 @@ Rectangle {
                 Slider {
                     id: seekSlider
                     objectName: "nowPlayingSeekSlider"
+                    focusPolicy: Qt.StrongFocus
+                    stepSize: Theme.preferences.seekSeconds * 1000
                     Layout.fillWidth: true
                     from: 0
                     to: Math.max(1, root.duration)
@@ -359,11 +361,14 @@ Rectangle {
                 }
                 Slider {
                     id: volumeSlider
+                    objectName: "nowPlayingVolumeSlider"
                     Layout.preferredWidth: Math.min(155, root.width * 0.17)
                     from: 0
                     to: 1
                     value: root.volume
                     Accessible.name: "Volume"
+                    focusPolicy: Qt.StrongFocus
+                    stepSize: 0.02
                     onMoved: root.volumeRequested(value)
                     background: Rectangle {
                         x: volumeSlider.leftPadding
@@ -386,11 +391,28 @@ Rectangle {
                         height: Theme.dp(8)
                         radius: Theme.dp(4)
                         color: Theme.accent
-                        visible: volumeSlider.hovered || volumeSlider.pressed
+                        visible: volumeSlider.visualFocus || volumeSlider.hovered || volumeSlider.pressed
                     }
                 }
             }
         }
     }
+    }
+
+    Text {
+        id: clock
+        objectName: "fullscreenClock"
+        visible: root.fullscreen
+        anchors { bottom: parent.bottom; bottomMargin: Theme.gap(6); horizontalCenter: parent.horizontalCenter }
+        color: Theme.secondary
+        font: Theme.controlFont
+        text: Qt.formatTime(new Date(), "hh:mm")
+        Timer {
+            running: clock.visible
+            repeat: true
+            triggeredOnStart: true
+            interval: 1000
+            onTriggered: clock.text = Qt.formatTime(new Date(), "hh:mm")
+        }
     }
 }

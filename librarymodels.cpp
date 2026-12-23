@@ -79,6 +79,7 @@ QHash<int, QByteArray> LibraryEntryModel::roleNames() const
 void LibraryEntryModel::synchronize(const QVariantList &entries, const QString &key)
 {
     m_synchronizing = true;
+    bool displayChanged = false, totalsChanged = false;
     QHash<QString, QVariantMap> incoming;
     incoming.reserve(entries.size());
     for (const auto &entry : entries) {
@@ -118,6 +119,20 @@ void LibraryEntryModel::synchronize(const QVariantList &entries, const QString &
                         break;
                     }
                 }
+                // Qt can recompare neighboring rows even for display-only
+                // dataChanged signals. Publish cosmetic changes once per batch.
+                auto comparable = found.value();
+                for (const auto &field : {"artwork", "artStyle", "duration", "trackCount"}) {
+                    if (m_entries[row].contains(field)) comparable[field] = m_entries[row].value(field);
+                    else comparable.remove(field);
+                }
+                if (comparable == m_entries[row]) {
+                    displayChanged = true;
+                    totalsChanged |= roles.contains(TrackCountRole) || roles.contains(DurationRole);
+                    m_entries[row] = found.value();
+                    incoming.erase(found);
+                    continue;
+                }
                 m_entries[row] = found.value();
                 QList<int> orderingRoles = roles;
                 orderingRoles.removeAll(EntryRole);
@@ -149,7 +164,7 @@ void LibraryEntryModel::synchronize(const QVariantList &entries, const QString &
         endInsertRows();
     }
     m_synchronizing = false;
-    emit synchronized();
+    emit synchronized(displayChanged, totalsChanged);
 }
 
 bool LibraryEntryModel::setPlayCount(const QString &fileUrl, qint64 count)
@@ -180,7 +195,7 @@ void LibraryEntryModel::queryDatabase(const LibraryQuery &filter, bool reset)
     const auto ids = m_database->ids(m_kind, filter);
     m_synchronizing = true; m_pages.clear();
     const QSet<QString> wanted(ids.cbegin(), ids.cend());
-    if (reset && ids.size() == m_ids.size() && wanted == QSet<QString>(m_ids.cbegin(), m_ids.cend())) {
+    if (reset && ids != m_ids && ids.size() == m_ids.size() && wanted == QSet<QString>(m_ids.cbegin(), m_ids.cend())) {
         emit layoutAboutToBeChanged({}, QAbstractItemModel::VerticalSortHint);
         const auto oldIndexes = persistentIndexList();
         QModelIndexList newIndexes;
@@ -233,7 +248,7 @@ LibraryViewModel::LibraryViewModel(QObject *parent) : QSortFilterProxyModel(pare
     auto *refresh = new QTimer(this);
     refresh->setInterval(60000);
     connect(refresh, &QTimer::timeout, this, [this] {
-        if (m_collectionKind == QStringLiteral("smart")) { beginRefilter(); endRefilter(); }
+        if (m_collectionKind == "smart" && m_collectionId == "recent") { beginRefilter(); endRefilter(); }
     });
     refresh->start();
 }
@@ -243,7 +258,13 @@ void LibraryViewModel::setSourceModel(QAbstractItemModel *source)
     disconnect(m_batchConnection);
     QSortFilterProxyModel::setSourceModel(source);
     if (auto *entries = qobject_cast<LibraryEntryModel *>(source)) {
-        m_batchConnection = connect(entries, &LibraryEntryModel::synchronized, this, [this] {
+        m_batchConnection = connect(entries, &LibraryEntryModel::synchronized, this, [this](bool displayChanged, bool totalsChanged) {
+            ++m_updateDepth;
+            if (totalsChanged && (sortColumn() == 2 || !m_filters.isEmpty() || m_collectionKind == "customSmart"))
+                invalidate();
+            if (displayChanged && rowCount())
+                emit dataChanged(index(0, 0), index(rowCount() - 1, 0), {LibraryEntryModel::EntryRole});
+            --m_updateDepth;
             m_pendingNotifications = true; publishNotifications();
         });
     }
@@ -273,7 +294,7 @@ void LibraryViewModel::setDatabase(LibraryDatabase *database, const QString &kin
     m_databaseEntries->setDatabase(database, kind);
     setDynamicSortFilter(false); sort(-1);
     setSourceModel(m_databaseEntries);
-    connect(database, &LibraryDatabase::changed, this, [this, kind](const QString &changed) { if (changed.isEmpty() || changed == kind) refreshDatabase(); });
+    connect(database, &LibraryDatabase::changed, this, [this, kind](const QString &changed) { if (changed.isEmpty() || changed == kind || (changed == "song" && (m_sortKey == "plays" || m_sortKey == "rare"))) refreshDatabase(); });
     refreshDatabase();
 }
 int LibraryViewModel::cachedEntryCount() const

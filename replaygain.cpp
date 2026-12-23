@@ -5,7 +5,7 @@
 #include <QRegularExpression>
 #include <cmath>
 
-QVariantMap ReplayGain::read(const QString &file)
+QVariantMap ReplayGain::read(const QString &file, const QString &mode)
 {
     const auto path = TagLibPath::encode(file);
     TagLib::FileRef ref(TagLibPath::data(path), false);
@@ -14,6 +14,7 @@ QVariantMap ReplayGain::read(const QString &file)
     QVariantMap result;
     const QRegularExpression number(QStringLiteral("^([+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+))\\s*(?:dB)?$"), QRegularExpression::CaseInsensitiveOption);
     for (const auto &kind : {QString("track"), QString("album")}) for (const auto &field : {QString("gain"), QString("peak")}) {
+        if (!mode.isEmpty() && mode != kind) continue;
         const auto key = QString("REPLAYGAIN_%1_%2").arg(kind, field).toUpper().toLatin1();
         const auto values = properties.value(TagLib::String(key.constData(), TagLib::String::UTF8));
         if (values.isEmpty()) continue;
@@ -29,7 +30,7 @@ QVariantMap ReplayGain::read(const QString &file)
 double ReplayGain::scale(const QVariantMap &tags, const QString &mode)
 {
     if (mode != "track" && mode != "album") return 1;
-    const auto prefix = mode == "album" && tags.contains("albumGain") ? QStringLiteral("album") : QStringLiteral("track");
+    const auto prefix = mode;
     bool valid = false; const double gain = tags.value(prefix + "Gain").toDouble(&valid);
     if (!valid || !std::isfinite(gain) || gain < -60 || gain > 30) return 1;
     double scale = std::pow(10.0, gain / 20);

@@ -184,7 +184,7 @@ void PlaybackWorker::setReplayGainMode(const QString &mode)
 {
     if ((mode != "off" && mode != "track" && mode != "album") || mode == m_replayGainMode) return;
     m_replayGainMode = mode; configureMixer();
-    if (mode != "off") for (const auto &weak : m_buffers) if (auto buffer = weak.lock()) buffer->loadReplayGain();
+    if (mode != "off") for (const auto &weak : m_buffers) if (auto buffer = weak.lock()) buffer->loadReplayGain(m_replayGainMode);
     emit optionsChanged();
 }
 void PlaybackWorker::setGaplessEnabled(bool value) { if (m_gapless == value) return; m_gapless = value; configureMixer(); emit optionsChanged(); }
@@ -199,7 +199,7 @@ std::shared_ptr<PcmTrack> PlaybackWorker::track(const QUrl &url)
 {
     if (auto existing = m_buffers.value(url.toString()).lock()) return existing;
     auto buffer = std::make_shared<PcmTrack>(url, m_format);
-    if (m_replayGainMode != "off") buffer->loadReplayGain();
+    if (m_replayGainMode != "off") buffer->loadReplayGain(m_replayGainMode);
     m_buffers.insert(url.toString(), buffer);
     const std::weak_ptr<PcmTrack> weak = buffer;
     connect(buffer.get(), &PcmTrack::ready, this, [this, weak] {

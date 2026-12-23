@@ -225,7 +225,7 @@ void TrackListModel::initialize(bool autoScan)
     }
     connect(m_queueStore.get(), &QueueStore::changed, this, &TrackListModel::savedQueuesChanged);
     connect(m_queueStore.get(), &QueueStore::error, this, &TrackListModel::importError);
-    m_historySaveTimer.setSingleShot(true); m_historySaveTimer.setInterval(5000);
+    m_historySaveTimer.setSingleShot(true); m_historySaveTimer.setInterval(30000);
     connect(&m_historySaveTimer, &QTimer::timeout, this, &TrackListModel::saveListeningState);
     m_playlistData = m_settings.value(QStringLiteral("library/playlists")).toList();
     m_folders = m_settings.value(QStringLiteral("library/folders"), QStringList{defaultMusicPath()}).toStringList();
@@ -790,6 +790,7 @@ void TrackListModel::publishUpdates()
                     {QStringLiteral("trackCount"), 0}});
             }
             auto &group = found.value();
+            if (!m_database->valid()) group["playCount"] = group.value("playCount").toLongLong() + track.value("playCount").toLongLong();
             if (kind == "album") {
                 auto credits = group.value("artistIds").toStringList();
                 for (const auto &artistId : track.value("artistIds").toStringList()) if (!credits.contains(artistId)) credits.append(artistId);
@@ -820,7 +821,9 @@ void TrackListModel::publishUpdates()
         const auto playlist = entry.toMap();
         const auto tracks = tracksForGroup(QStringLiteral("playlist"), playlist.value(QStringLiteral("id")).toString());
         const auto cover = tracks.isEmpty() ? QVariantMap() : tracks.first().toMap();
-        playlistRows.append(QVariantMap{{QStringLiteral("id"), playlist.value(QStringLiteral("id"))},
+        qint64 plays = 0;
+        if (!m_database->valid()) for (const auto &track : tracks) plays += track.toMap().value("playCount").toLongLong();
+        playlistRows.append(QVariantMap{{"playCount", plays}, {QStringLiteral("id"), playlist.value(QStringLiteral("id"))},
             {QStringLiteral("name"), playlist.value(QStringLiteral("name"))},
             {QStringLiteral("subtitle"), tr("Your playlist")}, {QStringLiteral("trackCount"), tracks.size()},
             {QStringLiteral("artwork"), cover.value(QStringLiteral("artwork"), QString())},

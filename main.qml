@@ -106,7 +106,7 @@ ApplicationWindow {
     property var savedPages: ({})
     property bool viewPreferencesLoaded: false
     readonly property bool canGoBack: nowPlayingOpen || navigationHistory.length > 0
-    readonly property real playerBarExtent: fullscreenNowPlaying ? 0 : playerBar.height
+    readonly property real playerBarExtent: nowPlayingOpen ? 0 : playerBar.height
     property bool shuffleEnabled: false
     property int repeatMode: 0
     property bool queueOpen: false
@@ -117,6 +117,10 @@ ApplicationWindow {
         else queueSearchTimer.restart();
     }
     property bool muted: false
+    component KeyboardButton: Button {
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+    }
     property string sortBy: "Title"
     property string albumSortKey: "title"
     property bool albumSortDescending: false
@@ -129,10 +133,13 @@ ApplicationWindow {
     readonly property bool collectionListView: !collectionName && ((activePage === "Albums" && albumViewStyle === "list") || (activePage === "Artists" && artistViewStyle === "list"))
     readonly property string groupPageKind: activePage === "Artists" ? "artist" : activePage === "Genres" ? "genre" : activePage === "Playlists" ? "playlist" : "album"
     readonly property bool isGroupPage: activePage === "Albums" || activePage === "Artists" || activePage === "Genres" || activePage === "Playlists"
-    readonly property bool browsingCollections: !collectionName && isGroupPage && activePage !== "Playlists"
-    readonly property string groupSortKey: activePage === "Artists" ? artistSortKey : activePage === "Genres" ? genreSortKey : albumSortKey
-    readonly property bool groupSortDescending: activePage === "Artists" ? artistSortDescending : activePage === "Genres" ? genreSortDescending : albumSortDescending
-    readonly property var groupSortOptions: activePage === "Genres"
+    readonly property bool browsingCollections: !collectionName && isGroupPage
+    property string playlistSortKey: "name"
+    property bool playlistSortDescending: false
+    readonly property string groupSortKey: activePage === "Playlists" ? playlistSortKey : activePage === "Artists" ? artistSortKey : activePage === "Genres" ? genreSortKey : albumSortKey
+    readonly property bool groupSortDescending: activePage === "Playlists" ? playlistSortDescending : activePage === "Artists" ? artistSortDescending : activePage === "Genres" ? genreSortDescending : albumSortDescending
+    readonly property var groupSortOptions: baseSortOptions.concat([{key: "plays", label: "Most played"}, {key: "rare", label: "Least played"}])
+    readonly property var baseSortOptions: activePage === "Playlists" ? [{key: "name", label: "Playlist name"}] : activePage === "Genres"
         ? [{key: "name", label: "Genre name"}, {key: "count", label: "Number of songs"}, {key: "duration", label: "Hours"}, {key: "added", label: "Recently added"}]
         : activePage === "Artists"
         ? [{key: "name", label: "Artist name"}, {key: "count", label: "Number of songs"}, {key: "duration", label: "Hours"}]
@@ -279,6 +286,7 @@ ApplicationWindow {
         if (!viewPreferencesLoaded || restoringNavigation || !library.libraryReady) return;
         cacheCurrentPage();
         library.saveViewState({version: 1, lastKey: pageStateKey(), pages: savedPages,
+            playlistSortKey: playlistSortKey, playlistSortDescending: playlistSortDescending,
             albumSortKey: albumSortKey, albumSortDescending: albumSortDescending,
             artistSortKey: artistSortKey, artistSortDescending: artistSortDescending,
             genreSortKey: genreSortKey, genreSortDescending: genreSortDescending,
@@ -296,6 +304,7 @@ ApplicationWindow {
         const saved = library.savedViewState();
         savedPages = saved.pages || {};
         restoringNavigation = true;
+        playlistSortKey = saved.playlistSortKey || "name"; playlistSortDescending = !!saved.playlistSortDescending;
         albumSortKey = saved.albumSortKey || "title"; albumSortDescending = !!saved.albumSortDescending;
         artistSortKey = saved.artistSortKey || "name"; artistSortDescending = !!saved.artistSortDescending;
         genreSortKey = saved.genreSortKey || "name"; genreSortDescending = !!saved.genreSortDescending;
@@ -403,12 +412,18 @@ ApplicationWindow {
     }
     function setGroupSort(key) {
         if (!groupSortOptions.some(option => option.key === key) || groupSortKey === key) return;
-        if (activePage === "Artists") { artistSortKey = key; artistSortDescending = key !== "name"; }
-        else if (activePage === "Genres") { genreSortKey = key; genreSortDescending = key !== "name"; }
-        else { albumSortKey = key; albumSortDescending = key === "added"; }
+        if (activePage === "Playlists") { playlistSortKey = key; playlistSortDescending = key === "plays"; }
+        else if (activePage === "Artists") { artistSortKey = key; artistSortDescending = key !== "name" && key !== "rare"; }
+        else if (activePage === "Genres") { genreSortKey = key; genreSortDescending = key !== "name" && key !== "rare"; }
+        else { albumSortKey = key; albumSortDescending = key === "added" || key === "plays"; }
     }
     function setGroupSortDescending(descending) {
-        if (activePage === "Artists") artistSortDescending = descending;
+        if (groupSortKey === "plays" || groupSortKey === "rare") {
+            setGroupSort(descending ? "plays" : "rare");
+            return;
+        }
+        if (activePage === "Playlists") playlistSortDescending = descending;
+        else if (activePage === "Artists") artistSortDescending = descending;
         else if (activePage === "Genres") genreSortDescending = descending;
         else albumSortDescending = descending;
     }
@@ -543,7 +558,10 @@ ApplicationWindow {
         currentUrl = entry.fileUrl;
         if (!blended)
             player.playEntry(id, entry.fileUrl, track);
-        prepareTimer.restart();
+        // Start decoding the next entry before metadata notifications can
+        // postpone the debounced queue refresh.
+        prepareTimer.stop();
+        prepareNextTrack();
     }
     function playTrack(track, tracks) {
         startPlayback(track, tracks, playbackContextName(track), shuffleEnabled);
@@ -992,14 +1010,22 @@ ApplicationWindow {
         else if (command === "quit") quitPlayer();
         else if (command === "open") openExternalFiles([value], false);
     }
+    Connections {
+        target: player
+        function onReplayGainChanged() { prepareTimer.restart(); }
+    }
+    function playbackInfo(track) {
+        if (player.replayGainMode !== "album" || !track.albumId) return track;
+        return Object.assign({}, track, {albumFiles: library.tracksForGroup("album", track.albumId).map(song => song.fileUrl)});
+    }
     function prepareNextTrack() {
         if (!currentUrl || !queueItems.length) { player.prepareNext("", "", {}); return; }
         const current = library.trackForUrl(currentUrl);
-        player.updateTrackInfo(currentUrl, current);
+        player.updateTrackInfo(currentUrl, playbackInfo(current));
         let index = repeatMode === 2 ? currentQueueIndex : currentQueueIndex + 1;
         if (index >= queueItems.length) index = repeatMode === 1 ? 0 : -1;
         const next = index >= 0 ? queueItems[index] : null;
-        player.prepareNext(next ? next.id : "", next ? next.fileUrl : "", next ? library.trackForUrl(next.fileUrl) : {});
+        player.prepareNext(next ? next.id : "", next ? next.fileUrl : "", next ? playbackInfo(library.trackForUrl(next.fileUrl)) : {});
     }
     onClosing: function(event) { event.accepted = true; quitPlayer(); }
     onVisibilityChanged: function(visibility) {
@@ -1086,7 +1112,7 @@ ApplicationWindow {
         id: queueSearchTimer; interval: 150
         onTriggered: { queueEntries.synchronize(win.queueItems); queueList.positionViewAtBeginning(); }
     }
-    Timer { interval: 5000; repeat: true; running: win.sessionRestored; onTriggered: win.persistSession() }
+    Timer { interval: 30000; repeat: true; running: win.sessionRestored; onTriggered: win.persistSession() }
 
     TrackListModel {
         id: library
@@ -1169,6 +1195,9 @@ ApplicationWindow {
         property: "search"
         value: win.searchQuery
     }
+    Binding { target: library.playlists; property: "sortKey"; value: win.playlistSortKey }
+    Binding { target: library.playlists; property: "sortDirection"; value: win.playlistSortDescending ? "descending" : "ascending" }
+    Binding { target: library.mostPlayed; property: "sortKey"; value: win.activePage === "Most Played" ? win.sortBy : "plays" }
     Binding { target: library.albums; property: "sortKey"; value: win.albumSortKey }
     Binding { target: library.albums; property: "sortDirection"; value: win.albumSortDescending ? "descending" : "ascending" }
     Binding {
@@ -1633,7 +1662,8 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: Theme.preferences.shortcuts.playPause
-        enabled: !Theme.preferences.capturingShortcut && (!win.editingText)
+        enabled: !Theme.preferences.capturingShortcut && !win.editingText
+            && !(win.activeFocusItem instanceof AbstractButton && Theme.preferences.shortcuts.playPause === "Space")
         onActivated: win.togglePlayback()
     }
     Shortcut {
@@ -1730,6 +1760,10 @@ ApplicationWindow {
             Text {
                 objectName: "appWordmark"
                 text: "musica."
+                width: Math.max(0, parent.parent.width - parent.x - Theme.dp(42) - parent.spacing - Theme.gap(10))
+                fontSizeMode: Text.HorizontalFit
+                minimumPointSize: 6
+                clip: true
                 visible: !win.sidebarCompact
                 color: win.textColor
                 font.family: Theme.preferences.fontFamily; font.pointSize: Theme.preferences.fontPointSize * 26 / 12
@@ -1798,7 +1832,7 @@ ApplicationWindow {
                         icon: "played"
                     }
                 ]
-                delegate: Button {
+                delegate: KeyboardButton {
                     id: navButton
                     required property var modelData
                     objectName: "nav" + modelData.page
@@ -1861,7 +1895,7 @@ ApplicationWindow {
                 font.weight: Font.DemiBold
                 font.letterSpacing: 1.5
             }
-            Button {
+            KeyboardButton {
                 id: favoritesNav
                 objectName: "navFavorites"
                 width: parent.width
@@ -1903,7 +1937,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Button {
+            KeyboardButton {
                 id: mostPlayedNav
                 objectName: "navMostPlayed"
                 width: parent.width
@@ -1937,7 +1971,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Button {
+            KeyboardButton {
                 id: playlistsNav
                 objectName: "navPlaylists"
                 width: parent.width
@@ -1978,7 +2012,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Button {
+            KeyboardButton {
                 id: addFolderNav
                 width: parent.width
                 height: Theme.controlHeight(Theme.compact ? 34 : 44)
@@ -2360,7 +2394,7 @@ ApplicationWindow {
                         columnSpacing: Theme.gap(14)
                         Repeater {
                             model: library.smartPlaylists.concat(library.customSmartPlaylists)
-                            delegate: Button {
+                            delegate: KeyboardButton {
                                 id: smartCard
                                 required property var modelData
                                 required property int index
@@ -2407,7 +2441,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: Theme.gap(8)
                     Text {
-                        text: win.visibleGroups.count + (win.activePage === "Genres"
+                        text: win.visibleGroups.count + (win.activePage === "Playlists" ? (win.visibleGroups.count === 1 ? " playlist" : " playlists") : win.activePage === "Genres"
                             ? win.visibleGroups.count === 1 ? " genre" : " genres"
                             : win.activePage === "Artists"
                             ? win.visibleGroups.count === 1 ? " artist" : " artists"
@@ -2418,7 +2452,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                     }
-                    Button {
+                    KeyboardButton {
                         id: groupSortButton
                         objectName: "groupSortButton"
                         font: Theme.controlFont
@@ -2712,11 +2746,12 @@ ApplicationWindow {
                             label: checked ? "Unpin collection" : "Pin collection to sidebar"
                             onClicked: win.togglePin(win.collectionKind, win.collectionId, win.collectionName)
                         }
-                        Button {
+                        KeyboardButton {
                             id: sortButton
-                            enabled: win.activePage !== "Most Played"
+                            Accessible.name: "Sort by " + label(win.sortBy)
+                            function label(key) { return key === "Plays" ? "Most played" : key === "Rare" ? "Least played" : key; }
                             implicitHeight: Theme.dp(32)
-                            implicitWidth: Theme.dp(84)
+                            implicitWidth: Theme.dp(146)
                             hoverEnabled: true
                             onClicked: sortMenu.popup()
                             background: Rectangle {
@@ -2732,7 +2767,7 @@ ApplicationWindow {
                                     Layout.preferredHeight: Theme.dp(16)
                                 }
                                 Text {
-                                    text: win.sortBy
+                                    text: sortButton.label(win.sortBy)
                                     color: Theme.secondary
                                     font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(11)
                                 }
@@ -2751,10 +2786,10 @@ ApplicationWindow {
                                 palette.highlightedText: Theme.onAccent
                                 palette.text: Theme.text
                                 Repeater {
-                                    model: win.collectionKind === "playlist" ? ["Order", "Title", "Artist", "Album"] : ["Track", "Title", "Artist", "Album"]
+                                    model: win.collectionKind === "playlist" ? ["Order", "Title", "Artist", "Album", "Plays", "Rare"] : ["Track", "Title", "Artist", "Album", "Plays", "Rare"]
                                     delegate: MenuItem {
                                         required property string modelData
-                                        text: modelData
+                                        text: sortButton.label(modelData)
                                         checkable: true
                                         checked: win.sortBy === modelData
                                         onTriggered: win.sortBy = modelData
@@ -3128,7 +3163,7 @@ ApplicationWindow {
             left: win.fullscreenNowPlaying ? parent.left : sidebar.right
             right: parent.right
             top: parent.top
-            bottom: win.fullscreenNowPlaying ? parent.bottom : playerBar.top
+            bottom: parent.bottom
         }
         sourceComponent: NowPlayingPane {
         id: nowPlayingPane
@@ -3222,7 +3257,7 @@ ApplicationWindow {
     PlayerBar {
         id: playerBar
         objectName: "playerBar"
-        visible: !win.fullscreenNowPlaying
+        visible: !win.nowPlayingOpen
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         controller: win
         onTransitionsRequested: playbackOptions.visible ? playbackOptions.close() : playbackOptions.open()
@@ -3316,10 +3351,24 @@ ApplicationWindow {
                 spacing: Theme.gap(4)
                 Repeater {
                     model: library.savedQueues
-                    delegate: Button {
+                    delegate: KeyboardButton {
                         required property var modelData
                         required property int index
+                        id: queueTab
                         objectName: "queueTab" + index
+                        rightPadding: closeQueue.visible ? closeQueue.width + Theme.gap(2) : Theme.gap(6)
+                        IconButton {
+                            id: closeQueue
+                            objectName: "closeQueue" + queueTab.index
+                            visible: library.savedQueues.length > 1
+                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                            symbol: "close"
+                            label: "Remove queue " + queueTab.modelData.name
+                            onClicked: {
+                                queueManager.prepare();
+                                queueManager.item.confirmRemoval(queueTab.modelData.id);
+                            }
+                        }
                         Layout.fillWidth: true; Layout.minimumWidth: 0
                         checked: modelData.id === library.activeQueueId
                         Accessible.name: "Switch to " + modelData.name

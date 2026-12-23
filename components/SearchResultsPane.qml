@@ -11,11 +11,15 @@ Item {
     property var artists: controller.libraryBackend.createCollectionView("artist", root)
     property var genres: controller.libraryBackend.createCollectionView("genre", root)
     readonly property var resultModel: controller.searchCategory === "album" ? albums : controller.searchCategory === "artist" ? artists : controller.searchCategory === "genre" ? genres : songs
+    property string resultOrder: ""
+    Binding { target: root.albums; property: "sortKey"; value: root.resultOrder || "title" }
+    Binding { target: root.artists; property: "sortKey"; value: root.resultOrder || "name" }
+    Binding { target: root.genres; property: "sortKey"; value: root.resultOrder || "name" }
     property alias scrollPosition: results.contentY
     onScrollPositionChanged: controller.scheduleViewSave()
     Binding { target: root.songs; property: "search"; value: root.controller.appliedSearchQuery }
     Binding { target: root.songs; property: "filters"; value: root.controller.songFilters }
-    Binding { target: root.songs; property: "sortKey"; value: root.controller.sortBy }
+    Binding { target: root.songs; property: "sortKey"; value: root.resultOrder || root.controller.sortBy }
     Binding { target: root.albums; property: "search"; value: root.controller.appliedSearchQuery }
     Binding { target: root.artists; property: "search"; value: root.controller.appliedSearchQuery }
     Binding { target: root.genres; property: "search"; value: root.controller.appliedSearchQuery }
@@ -25,7 +29,7 @@ Item {
         const query = controller.searchQuery.trim();
         if (controller.searchCategory !== "song" || !query) return;
         // Enter can arrive before the typing debounce; never play old results.
-        songs.search = query; songs.filters = controller.songFilters; songs.sortKey = controller.sortBy;
+        songs.search = query; songs.filters = controller.songFilters; songs.sortKey = resultOrder || controller.sortBy;
         controller.commitSearch(); resetScroll();
         if (songs.count) controller.playTrack(songs.get(0), songs.entries());
     }
@@ -35,6 +39,11 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Label { text: "Search results"; color: Theme.text; font.pointSize: Theme.textSize(22); font.bold: true; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
+            ComboBox {
+                Accessible.name: "Sort search results"
+                model: ["Page order", "Most played", "Least played"]
+                onActivated: index => root.resultOrder = ["", "plays", "rare"][index]
+            }
             CheckBox {
                 objectName: "selectAllSearchSongs"
                 visible: root.controller.searchCategory === "song"
@@ -55,12 +64,16 @@ Item {
                 id: categories
                 spacing: Theme.gap(6)
                 Repeater {
-                    model: [{key: "song", name: "Songs", count: root.songs.count}, {key: "album", name: "Albums", count: root.albums.count},
-                        {key: "artist", name: "Artists", count: root.artists.count}, {key: "genre", name: "Genres", count: root.genres.count}]
+                    model: [{key: "song", name: "Songs"}, {key: "album", name: "Albums"},
+                        {key: "artist", name: "Artists"}, {key: "genre", name: "Genres"}]
                     delegate: Button {
                         required property var modelData
+                        readonly property var categoryModel: modelData.key === "song" ? root.songs
+                            : modelData.key === "artist" ? root.artists : modelData.key === "genre" ? root.genres : root.albums
                         objectName: "searchCategory_" + modelData.key
-                        text: modelData.name + " · " + (root.controller.appliedSearchQuery ? modelData.count : 0)
+                        Keys.onReturnPressed: clicked()
+                        Keys.onEnterPressed: clicked()
+                        text: modelData.name + " · " + (root.controller.appliedSearchQuery ? categoryModel.count : 0)
                         font: Theme.controlFont
                         checked: root.controller.searchCategory === modelData.key
                         onClicked: { root.controller.searchCategory = modelData.key; root.resetScroll(); }

@@ -208,7 +208,22 @@ private slots:
         const auto tags = ReplayGain::read(file); QCOMPARE(tags.value("trackGain").toDouble(), -6.0206); QCOMPARE(tags.value("trackPeak").toDouble(), 0.8);
         QVERIFY(std::abs(ReplayGain::scale(tags, "track") - 0.5) < 0.00001);
         QVERIFY(std::abs(ReplayGain::scale(tags, "album") - std::pow(10, -3.0 / 20)) < 0.00001);
+        QVERIFY(!ReplayGain::read(file, "track").contains("albumGain"));
+        QVERIFY(!ReplayGain::read(file, "album").contains("trackGain"));
+        QCOMPARE(ReplayGain::scale(ReplayGain::read(file, "track"), "album"), 1.0);
         QCOMPARE(ReplayGain::scale(tags, "off"), 1.0); QCOMPARE(ReplayGain::scale({}, "track"), 1.0);
+        const auto sibling = m_settings.filePath("untagged.wav");
+        QVERIFY(makeWave(sibling));
+        PcmTrack voice(QUrl::fromLocalFile(sibling), QAudioFormat{});
+        voice.setInfo({{"albumFiles", QStringList{QUrl::fromLocalFile(file).toString()}}});
+        QSignalSpy ready(&voice, &PcmTrack::ready);
+        voice.loadReplayGain("track");
+        QTRY_COMPARE(ready.size(), 1);
+        QVERIFY(voice.replayGainInfo.isEmpty());
+        voice.loadReplayGain("album");
+        QTRY_COMPARE(ready.size(), 2);
+        QCOMPARE(voice.replayGainInfo.value("albumGain").toDouble(), -3.0);
+        QVERIFY(!voice.replayGainInfo.contains("trackGain"));
         QVERIFY(original.open(QIODevice::ReadOnly)); QCOMPARE(original.readAll(), bytes);
     }
     void replayGainChangesSamplesPerVoiceAndRampsWithoutRestarting()

@@ -23,6 +23,7 @@ void GenreGrouping::Builder::add(const QVariantMap &track)
             {"trackCount", 0}, {"duration", 0LL}, {"addedAt", 0LL}});
     }
     auto &group = found.value();
+    group["playCount"] = group.value("playCount").toLongLong() + track.value("playCount").toLongLong();
     group["trackCount"] = group.value("trackCount").toInt() + 1;
     group["duration"] = group.value("duration").toLongLong() + qMax<qint64>(0, track.value("duration").toLongLong());
     group["addedAt"] = qMax(group.value("addedAt").toLongLong(), track.value("addedAt").toLongLong());

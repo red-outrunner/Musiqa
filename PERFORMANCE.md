@@ -42,3 +42,9 @@ Run the CMake-discovered `musica_desktop` and `musica_startup_measurement` check
 For a standalone startup measurement, launch the built application with `--benchmark report.json`. It creates a temporary empty profile, samples startup and idle resource use, writes JSON, and exits. Normal settings and music remain in their existing profile.
 
 To inspect a real collection, open **Settings → Laptop and performance**. Use the operating system's process monitor to include decoder subprocesses when measuring complete playback resource use.
+
+## Playback writes
+
+The decoder writes 32-bit floating-point PCM to temporary files for the current and upcoming songs. At 48 kHz stereo that is 48,000 × 2 × 4 = 384,000 bytes per second of audio, or about 22 MiB per minute. Decoding can run faster than playback, so writes can arrive in bursts. The operating system determines whether temporary files are held in memory or written to storage.
+
+Queue position and listening history have 30-second periodic checkpoints. Queue edits, qualified plays and normal shutdown can also trigger saves. A crash may lose the latest interval of progress. The playback state file includes all saved queues and history, so larger histories can increase the size of each save.

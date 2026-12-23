@@ -6,22 +6,25 @@ QtObject {
     id: root
     readonly property DisplaySettings preferences: DisplaySettings { objectName: "displayPreferences" }
     readonly property var cache: ArtworkCache
-    readonly property bool light: preferences.theme === "light"
+    readonly property bool light: preferences.theme === "light" || preferences.theme === "boho"
+    function tone(dark, teal, black, boho, indigo) {
+        return ({dark, light: teal, black, boho, indigo})[preferences.theme] || dark;
+    }
     readonly property color accent: preferences.accentColor
     readonly property color onAccent: light ? "#ffffff" : "#062c2d"
-    readonly property color background: light ? "#f1f8f8" : "#0f191d"
-    readonly property color sidebar: light ? "#e4f0f1" : "#0b1418"
-    readonly property color surface: light ? "#ffffff" : "#17262b"
-    readonly property color raised: light ? "#e5f1f2" : "#20373e"
-    readonly property color input: light ? "#f2f8f9" : "#102127"
-    readonly property color hover: Qt.tint(light ? "#e3f1f2" : "#20353b", Qt.rgba(accent.r, accent.g, accent.b, 0.08))
-    readonly property color selected: Qt.tint(light ? "#c9e8e9" : "#24464c", Qt.rgba(accent.r, accent.g, accent.b, 0.16))
+    readonly property color background: tone("#0f191d", "#dbeaea", "#000000", "#f3e4cf", "#101125")
+    readonly property color sidebar: tone("#0b1418", "#cedfdf", "#000000", "#e5cfb3", "#0b0c1c")
+    readonly property color surface: tone("#17262b", "#e7f1f1", "#101010", "#fbf0df", "#1c1e38")
+    readonly property color raised: tone("#20373e", "#d1e3e3", "#202020", "#ebd8c0", "#292b4a")
+    readonly property color input: tone("#102127", "#ddeaea", "#090909", "#f7e9d6", "#15162d")
+    readonly property color hover: Qt.tint(raised, Qt.rgba(accent.r, accent.g, accent.b, 0.08))
+    readonly property color selected: Qt.tint(raised, Qt.rgba(accent.r, accent.g, accent.b, 0.16))
     readonly property color playing: Qt.tint(background, Qt.rgba(accent.r, accent.g, accent.b, 0.08))
     readonly property color text: preferences.highContrast ? (light ? "#000000" : "#ffffff") : (light ? "#142f35" : "#e5f2f4")
     readonly property color secondary: preferences.highContrast ? (light ? "#222222" : "#eeeeee") : (light ? "#3e626b" : "#b0cbd1")
     readonly property color muted: preferences.highContrast ? secondary : (light ? "#526f78" : "#8ba8b1")
     readonly property color border: preferences.highContrast ? secondary : (light ? "#a9c6cd" : "#3c5964")
-    readonly property color nowPlayingTop: Qt.tint(light ? "#e0f3f3" : "#142f36", Qt.rgba(accent.r, accent.g, accent.b, 0.14))
+    readonly property color nowPlayingTop: Qt.tint(background, Qt.rgba(accent.r, accent.g, accent.b, 0.14))
     readonly property color danger: light ? "#a52735" : "#ffb0b8"
     readonly property color warning: light ? "#885118" : "#eec58f"
     readonly property real pointSize: preferences.fontPointSize * preferences.textScale

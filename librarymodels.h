@@ -30,7 +30,7 @@ public:
     int cachedEntryCount() const;
     bool containsIdentity(const QString &id) const { return m_visibleIds.contains(id); }
 signals:
-    void synchronized();
+    void synchronized(bool displayChanged = false, bool totalsChanged = false);
 
 private:
     QList<QVariantMap> m_entries;

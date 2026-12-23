@@ -34,6 +34,11 @@ void DisplaySettings::settleLayout(QQuickItem *item)
     for (auto *ancestor : ancestors) ancestor->ensurePolished();
 }
 
+static bool isKnownTheme(const QString &theme)
+{
+    return QStringList{"light", "dark", "black", "boho", "indigo"}.contains(theme);
+}
+
 void DisplaySettings::initialize()
 {
     loadLibraryViewSettings();
@@ -45,7 +50,8 @@ void DisplaySettings::initialize()
     m_highContrast = m_settings.value("appearance/highContrast", false).toBool();
     m_largeControls = m_settings.value("view/largeControls", false).toBool();
     m_shortcuts = m_settings.value("keyboard/shortcuts").toMap();
-    m_theme = m_settings.value("appearance/theme", "dark").toString() == "light" ? "light" : "dark";
+    const auto theme = m_settings.value("appearance/theme", "dark").toString();
+    if (isKnownTheme(theme)) m_theme = theme;
     m_artworkColors = m_settings.value("appearance/artworkColors", false).toBool();
     m_seekSeconds = qBound(5, m_settings.value("playback/seekSeconds", 10).toInt(), 30);
     m_splitArtists = m_settings.value("library/splitArtists", false).toBool();
@@ -178,7 +184,7 @@ void DisplaySettings::save()
 
 void DisplaySettings::setTheme(const QString &theme)
 {
-    if (theme == m_theme || (theme != "light" && theme != "dark")) return;
+    if (theme == m_theme || !isKnownTheme(theme)) return;
     m_theme = theme; m_saveTimer.start(); emit appearanceChanged();
 }
 void DisplaySettings::setArtworkColors(bool enabled)
@@ -208,11 +214,15 @@ void DisplaySettings::setArtistSeparators(const QString &separators)
 }
 QColor DisplaySettings::accentColor() const
 {
-    if (!m_artworkColors || !m_artworkAccent.isValid()) return m_theme == "light" ? QColor("#006c67") : QColor("#52d6cd");
+    if (!m_artworkColors || !m_artworkAccent.isValid()) {
+        if (m_theme == "boho") return QColor("#91432d");
+        if (m_theme == "indigo") return QColor("#b7a9ff");
+        return m_theme == "light" ? QColor("#006c67") : QColor("#52d6cd");
+    }
     const auto h = m_artworkAccent.hsvHueF();
     const auto s = qBound(0.35, double(m_artworkAccent.hsvSaturationF()), 0.65);
     // Keep the accent readable against the selected light/dark background.
-    return QColor::fromHsvF(h < 0 ? 0.48 : h, s, m_theme == "light" ? 0.40 : 0.88);
+    return QColor::fromHsvF(h < 0 ? 0.48 : h, s, (m_theme == "light" || m_theme == "boho") ? 0.40 : 0.88);
 }
 void DisplaySettings::setArtwork(const QUrl &url)
 {
