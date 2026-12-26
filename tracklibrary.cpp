@@ -1,4 +1,5 @@
 #include "tracklibrary.h"
+#include "librarystudio.h"
 #include "collectionfeatures.h"
 #include "genregrouping.h"
 #include "albumgrouping.h"
@@ -397,6 +398,18 @@ QString TrackListModel::scanStatus() const
     return tr("Library ready · scan manually for changes");
 }
 
+QVariantList TrackListModel::queueDurations(const QStringList &urls) const
+{
+    if (!m_workingSetLoaded && m_database->valid()) return m_database->songDurations(urls);
+    QVariantList durations;
+    durations.reserve(urls.size());
+    for (const auto &url : urls) {
+        const int row = m_trackRows.value(url, -1);
+        durations.append(row < 0 ? 0 : m_tracks[row].toMap().value("duration", 0));
+    }
+    return durations;
+}
+
 QVariantMap TrackListModel::trackForUrl(const QString &fileUrl) const
 {
     if (!m_workingSetLoaded && m_database->valid()) {
@@ -591,6 +604,7 @@ bool TrackListModel::deletePlaylist(const QString &id)
     const auto before = m_playlistData;
     for (int row = 0; row < m_playlistData.size(); ++row) {
         if (m_playlistData[row].toMap().value(QStringLiteral("id")).toString() != id) continue;
+        static_cast<LibraryStudio *>(studio())->recordPlaylist(m_playlistData.at(row).toMap());
         m_playlistData.removeAt(row);
         recordPlaylistEdit(before, tr("Delete playlist"));
         saveSettings();
@@ -658,7 +672,11 @@ QVariantMap TrackListModel::trashTracks(const QStringList &urls)
         else {
             QFile file(QUrl(url).toLocalFile());
             if (!QFileInfo(file).isFile()) error = tr("This song's file could not be found.");
-            else if (!file.moveToTrash()) error = tr("Couldn't move the song to Trash: %1").arg(file.errorString());
+            else {
+                QString trashPath;
+                if (!QFile::moveToTrash(file.fileName(), &trashPath)) error = tr("Couldn't move the song to Trash.");
+                else static_cast<LibraryStudio *>(studio())->recordDeleted(url, trashPath);
+            }
         }
         if (!error.isEmpty()) { errors.append(QVariantMap{{"fileUrl", url}, {"error", error}}); continue; }
         removed.append(url);

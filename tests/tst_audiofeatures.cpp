@@ -2,6 +2,7 @@
 #include <QDataStream>
 #include <QDir>
 #include <QFile>
+#include <QProcess>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -10,6 +11,8 @@
 
 #include "equalizer.h"
 #include "waveform.h"
+#include "listeningtools.h"
+#include <QStandardPaths>
 #include "lyricsdocument.h"
 #include "playbackengine.h"
 #include "playbackworker.h"
@@ -94,6 +97,197 @@ private slots:
         for (int i = 0; i < 20; ++i) emit worker.positionChanged();
         QCOMPARE(updates.size(), 20);
     }
+    void loopWrapsOnExactFrameAndPreventsTransitions()
+    {
+        QAudioFormat format;
+        format.setSampleRate(1000); format.setChannelCount(1); format.setSampleFormat(QAudioFormat::Float);
+        auto first = constantPcm(format, QUrl("file:///a.wav"), 0.2f, 1000);
+        auto second = constantPcm(format, QUrl("file:///b.wav"), 0.75f, 1000);
+        AudioMixer mixer(1000, 1);
+        mixer.setCurrent(first, "first", 300);
+        mixer.setNext(second, "next");
+        mixer.crossfadeSeconds = 0.7;
+        mixer.loopStart = 300; mixer.loopEnd = 700;
+        auto block = mixer.render(900);
+        QCOMPARE(block.pcm.size(), 900 * int(sizeof(float)));
+        QCOMPARE(mixer.current().frame, 400);
+        QCOMPARE(mixer.current().entryId, QString("first"));
+        QVERIFY(!mixer.outgoing().track);
+        mixer.loopEnd = 0;
+        mixer.render(1000);
+        QCOMPARE(mixer.current().entryId, QString("next"));
+    }
+
+    void gaplessTransitionResumesQueuedMix()
+    {
+        QAudioFormat format;
+        format.setSampleRate(1000); format.setChannelCount(1); format.setSampleFormat(QAudioFormat::Float);
+        auto first = constantPcm(format, QUrl("file:///short.wav"), 0.2f, 1000);
+        auto mix = constantPcm(format, QUrl("file:///mix.wav"), 0.75f, 2000);
+        QVERIFY(first && mix);
+        mix->resumeMs = 1200;
+        AudioMixer mixer(1000, 1);
+        mixer.setCurrent(first, "first", 900);
+        mixer.setNext(mix, "mix");
+        const auto block = mixer.render(250);
+        QCOMPARE(block.pcm.size(), 250 * int(sizeof(float)));
+        QCOMPARE(mixer.current().entryId, QString("mix"));
+        QCOMPARE(mixer.current().frame, 1350);
+    }
+
+    void speedKeepsPitchAndSilenceTrimLeavesInteriorPauses()
+    {
+        const auto path = m_settings.filePath("edge.wav");
+        QVERIFY(makeWave(path));
+        QFile audio(path); QVERIFY(audio.open(QIODevice::ReadWrite)); QVERIFY(audio.seek(44));
+        QDataStream out(&audio); out.setByteOrder(QDataStream::LittleEndian);
+        for (int i = 0; i < 48000; ++i) {
+            const bool sound = (i >= 12000 && i < 19200) || (i >= 28800 && i < 36000);
+            out << qint16(sound ? 4000 * std::sin(i * 2 * Pi * 440 / 48000) : 0);
+        }
+        audio.close();
+        const auto url = QUrl::fromLocalFile(path);
+        QAudioFormat format;
+        format.setSampleRate(48000); format.setChannelCount(1); format.setSampleFormat(QAudioFormat::Float);
+        auto track = std::make_shared<PcmTrack>(url, format);
+        track->skipSilence = true;
+        track->decode();
+        QTRY_VERIFY_WITH_TIMEOUT(track->complete, 7000);
+        QVERIFY(qAbs(track->mediaTime(track->audioStart()) - 230) <= 2);
+        QVERIFY(qAbs(track->mediaTime(track->audioEnd()) - 770) <= 2);
+        AudioMixer mixer(48000, 1); mixer.setCurrent(track, "edge");
+        const auto result = mixer.render(48000);
+        QVERIFY(qAbs(result.pcm.size() / 4 - 25920) < 10);
+        QCOMPARE(result.pcm.mid(11000 * 4, 3000 * 4), QByteArray(3000 * 4, 0));
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty()) return;
+        PcmTrack fast(url, format); fast.speed = 1.5; fast.decode();
+        QTRY_VERIFY_WITH_TIMEOUT(fast.complete, 7000);
+        QVERIFY(qAbs(fast.mediaTime(fast.frames()) - 1000) < 65);
+        QCOMPARE(fast.frameAt(750), 24000);
+        auto bytes = fast.readFrames(9000, 2600);
+        QCOMPARE(bytes.size(), 2600 * 4);
+        const auto *samples = reinterpret_cast<const float *>(bytes.constData());
+        int crossings = 0;
+        for (int i = 1; i < 2600; ++i) if (samples[i - 1] < 0 && samples[i] >= 0) ++crossings;
+        QVERIFY(crossings >= 21 && crossings <= 26);
+    }
+
+    void cueSheetRespectsFilesTitlesAndFrames()
+    {
+        const auto data = QByteArray("FILE \"one.wav\" WAVE\n TRACK 01 AUDIO\n TITLE \"Other\"\n INDEX 01 00:00:00\n"
+            "FILE \"two.wav\" WAVE\n TRACK 01 AUDIO\n TITLE \"Start\"\n INDEX 00 00:00:00\n INDEX 01 00:00:15\n"
+            " TRACK 02 AUDIO\n PERFORMER \"Guest\"\n TITLE \"Next\"\n INDEX 01 61:42:30\n"
+            " TRACK 03 AUDIO\n INDEX 01 65:00:90\n");
+        const auto rows = ListeningTools::parseCue(data, "two.wav");
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toMap().value("position").toLongLong(), 200);
+        QCOMPARE(rows.last().toMap().value("position").toLongLong(), 3702400);
+        QCOMPARE(rows.last().toMap().value("name").toString(), QString("Guest — Next"));
+        const auto path = m_settings.filePath("two.wav");
+        QVERIFY(makeWave(path)); QVERIFY(write(m_settings.filePath("two.cue"), data));
+        PlaybackEngine engine;
+        auto *tools = qobject_cast<ListeningTools *>(engine.tools()); QVERIFY(tools);
+        tools->readChapters(QUrl::fromLocalFile(path), {});
+        QTRY_COMPARE(tools->chapters(), rows);
+    }
+
+    void sourceQualityUsesOriginalFileProperties()
+    {
+        const auto wave = m_settings.filePath("source.wav");
+        const auto flac = m_settings.filePath("high-res.flac");
+        QVERIFY(makeWave(wave));
+        QCOMPARE(QProcess::execute("ffmpeg", {"-nostdin", "-v", "error", "-i", wave, "-ar", "96000",
+                                              "-sample_fmt", "s32", "-c:a", "flac", flac}), 0);
+        const auto quality = ListeningTools::describeAudio(QUrl::fromLocalFile(flac));
+        QVERIFY2(quality.contains("FLAC") && quality.contains("24-bit") && quality.contains("96 kHz"), qPrintable(quality));
+        QVERIFY(ListeningTools::describeAudio(QUrl::fromLocalFile(m_settings.filePath("missing.wav"))).isEmpty());
+    }
+
+    void embeddedChaptersRetainNamesAndMilliseconds()
+    {
+        const auto input = m_settings.filePath("input.wav");
+        const auto metadata = m_settings.filePath("chapters.ffmeta");
+        const auto mix = m_settings.filePath("embedded.mka");
+        QVERIFY(makeWave(input));
+        QVERIFY(write(metadata, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=525\ntitle=Opening\n"
+                                "[CHAPTER]\nTIMEBASE=1/1000\nSTART=525\nEND=1000\ntitle=Closing\n"));
+        QCOMPARE(QProcess::execute("ffmpeg", {"-nostdin", "-v", "error", "-i", input, "-i", metadata,
+                                              "-map", "0:a", "-map_chapters", "1", "-c:a", "copy", mix}), 0);
+        PlaybackEngine engine;
+        auto *tools = qobject_cast<ListeningTools *>(engine.tools()); QVERIFY(tools);
+        tools->readChapters(QUrl::fromLocalFile(mix), {});
+        QTRY_COMPARE(tools->chapters().size(), 2);
+        const auto closing = tools->chapters().last().toMap();
+        QCOMPARE(closing.value("position").toLongLong(), 525);
+        QCOMPARE(closing.value("name").toString(), QString("Closing"));
+    }
+
+    void playbackToolsRememberPositionsAndDeviceCurves()
+    {
+        const auto url = QUrl::fromLocalFile(m_settings.filePath("long.wav"));
+        {
+            PlaybackEngine engine;
+            auto *tools = qobject_cast<ListeningTools *>(engine.tools()); QVERIFY(tools);
+            QVERIFY(!tools->skipSilence() && !tools->deviceProfiles() && tools->resumeLongTracks());
+            tools->remember(url, 300000, 3600000, true);
+            QCOMPARE(tools->resumePosition(url, 300000), 0);
+            tools->setDeviceProfiles(true);
+            engine.audioOutput()->setVolume(0.28f);
+            engine.setEqualizerEnabled(true);
+            engine.setEqualizerBandGain(2, 5);
+            tools->saveProfile("headphones");
+            engine.audioOutput()->setVolume(0.68f);
+            engine.setEqualizerEnabled(false);
+            tools->saveProfile("speakers");
+            tools->restoreProfile("headphones");
+            QVERIFY(engine.equalizerEnabled());
+            QCOMPARE(engine.audioOutput()->volume(), 0.28f);
+            QCOMPARE(engine.equalizerBands()[2].toMap().value("gain").toInt(), 5);
+            tools->restoreProfile("speakers");
+            QVERIFY(!engine.equalizerEnabled());
+            QCOMPARE(engine.audioOutput()->volume(), 0.68f);
+        }
+        PlaybackEngine engine;
+        auto *tools = qobject_cast<ListeningTools *>(engine.tools());
+        QCOMPARE(tools->resumePosition(url, 3600000), 300000);
+        tools->setResumeLongTracks(false);
+        QCOMPARE(tools->resumePosition(url, 3600000), 0);
+        tools->setResumeLongTracks(true);
+        tools->remember(url, 3599999, 3600000, true);
+        QCOMPARE(tools->resumePosition(url, 3600000), 0);
+    }
+
+    void loudnessScanCachesLocalResultsAndSupportsCancellation()
+    {
+        PlaybackEngine engine;
+        auto *tools = qobject_cast<ListeningTools *>(engine.tools());
+        if (!tools->hasFfmpeg()) return;
+        const auto path = m_settings.filePath("measure.wav");
+        QVERIFY(makeWave(path));
+        QFile file(path); QVERIFY(file.open(QIODevice::ReadWrite)); QVERIFY(file.seek(44));
+        QDataStream samples(&file); samples.setByteOrder(QDataStream::LittleEndian);
+        for (int i = 0; i < 48000; ++i) samples << qint16(4000 * std::sin(i * 2 * Pi * 440 / 48000));
+        file.close();
+        const auto url = QUrl::fromLocalFile(path);
+        QVERIFY(tools->gainFor(url).isEmpty());
+        tools->analyze({url.toString()});
+        QTRY_VERIFY_WITH_TIMEOUT(!tools->analyzing(), 7000);
+        const auto gain = tools->gainFor(url);
+        QVERIFY2(gain.contains("trackGain"), qPrintable(tools->analysisStatus()));
+        QVERIFY(gain.value("trackPeak").toDouble() > 0);
+        PcmTrack track(url, QAudioFormat{});
+        track.analyzedGain = gain;
+        QCOMPARE(track.gainScale("off"), 1.);
+        QVERIFY(track.gainScale("track") > 1.);
+        track.replayGainInfo = {{"trackGain", -6.0}};
+        QVERIFY(track.gainScale("track") < 0.51);
+        QVERIFY(makeWave(path));
+        QVERIFY(tools->gainFor(url).isEmpty());
+        tools->analyze({url.toString()});
+        tools->cancelAnalysis();
+        QTRY_VERIFY(!tools->analyzing());
+    }
+
     void waveformsRequireOptInAndStopWithoutInterruptingTheTrack()
     {
         const auto path = m_settings.filePath("waveform-toggle.wav");

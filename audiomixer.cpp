@@ -122,13 +122,21 @@ void PcmTrack::cancelDecode()
 
 void PcmTrack::setInfo(const QVariantMap &info)
 {
-    if (info.value("duration").toLongLong() > 0) m_estimatedFrames = info.value("duration").toLongLong() * format.sampleRate() / 1000;
+    if (info.value("duration").toLongLong() > 0) m_estimatedFrames = frameAt(info.value("duration").toLongLong());
     if (info.contains("albumFiles")) {
         m_albumFiles = info.value("albumFiles").toStringList();
         if (m_gainMode == "album") loadReplayGain(m_gainMode);
     }
+    if (info.contains("analyzedGain")) analyzedGain = info.value("analyzedGain").toMap();
     if (info.contains("replayGain")) replayGainInfo = info.value("replayGain").toMap();
 }
+double PcmTrack::gainScale(const QString &mode) const
+{
+    if (mode != "off" && !replayGainInfo.contains(mode + "Gain") && !analyzedGain.isEmpty())
+        return ReplayGain::scale(analyzedGain, "track");
+    return ReplayGain::scale(replayGainInfo, mode);
+}
+
 void PcmTrack::loadReplayGain(const QString &mode)
 {
     if (mode != "track" && mode != "album") {
@@ -178,11 +186,38 @@ void PcmTrack::setWaveformEnabled(bool enabled)
     }
 }
 
+void PcmTrack::inspectSilence(const char *data, int frames)
+{
+    // Only inspect the two edges. Quiet passages between songs in a mix
+    // always remain on the original timeline.
+    const int stride = format.bytesPerFrame();
+    auto audible = [&](int frame) {
+        for (int c = 0; c < format.channelCount(); ++c) {
+            float sample;
+            std::memcpy(&sample, data + frame * stride + c * sizeof(float), sizeof(float));
+            if (std::abs(sample) > 0.001f) return true;
+        }
+        return false;
+    };
+    if (m_introPending) {
+        int i = 0;
+        while (i < frames && !audible(i)) ++i;
+        if (i < frames || m_frames + i >= qMin<qint64>(frameAt(12000), format.sampleRate() * 12LL)) {
+            if (m_frames + i >= frameAt(150)) m_audioStart = qMax<qint64>(0, m_frames + i - frameAt(20));
+            m_introPending = false;
+        }
+    }
+    for (int i = frames - 1; i >= 0; --i) {
+        if (audible(i)) { m_lastSound = m_frames + i + 1; break; }
+    }
+}
+
 bool PcmTrack::append(const char *data, qint64 bytes)
 {
     const int stride = format.bytesPerFrame();
     if (!error.isEmpty() || stride <= 0 || bytes < 0 || bytes % stride) return false;
     const qint64 count = bytes / stride;
+    if (skipSilence && count) inspectSilence(data, int(count));
     if (!streaming()) {
         // Prebuilt PCM supplied directly to the mixer.
         m_pcm.append(data, bytes);
@@ -224,7 +259,7 @@ void PcmTrack::requestThrough(qint64 position)
     // are consumed. Leave three seconds behind the mixer for hardware rewind.
     const auto rate = format.sampleRate();
     const qint64 ahead = qMin<qint64>(17LL * rate, 2LL * rate + position - m_origin);
-    const auto target = position + ahead;
+    const auto target = refillLimit > 0 ? qMin(refillLimit, position + ahead) : position + ahead;
     if (target < m_target + rate / 4) return;
     m_target = target;
     if (m_pipe) {
@@ -242,6 +277,8 @@ void PcmTrack::decode(qint64 frame)
     complete = false;
     error.clear();
     m_origin = m_frames = m_first = qMax<qint64>(0, frame);
+    m_introPending = skipSilence && !m_origin && !resumeMs;
+    m_audioStart = m_trimEnd = m_lastSound = 0;
     m_capacity = 20LL * format.sampleRate();
     m_target = m_origin + 2LL * format.sampleRate();
     m_discard = 0;
@@ -264,12 +301,25 @@ void PcmTrack::seekTo(qint64 frame)
 void PcmTrack::receive(const QByteArray &data, bool finished, const QString &failure)
 {
     if (!failure.isEmpty()) error = tr("Couldn't decode audio: %1").arg(failure);
-    const bool first = m_frames == m_origin;
+    const bool first = m_frames == m_origin || m_introPending;
     if (error.isEmpty() && !data.isEmpty() && !append(data.constData(), data.size()))
         error = tr("Invalid decoded audio block.");
     if (finished && m_frames == m_origin && !m_origin && error.isEmpty())
         error = tr("No audio samples were decoded.");
     complete = finished && error.isEmpty();
+    if (complete) {
+        m_introPending = false;
+        if (skipSilence && m_lastSound > 0 && m_frames - m_lastSound >= frameAt(150))
+            m_trimEnd = qMin(m_frames - m_lastSound - frameAt(20), qMin<qint64>(frameAt(12000), 12LL * format.sampleRate()));
+    } else if (m_introPending && error.isEmpty() && m_frames >= m_target - format.sampleRate() / 4) {
+        // Advance demand only as far as the bounded intro search requires.
+        m_target += format.sampleRate();
+        if (m_pipe) {
+            QMutexLocker lock(&m_pipe->mutex);
+            m_pipe->allowed = m_target * format.bytesPerFrame();
+            m_pipe->demand.wakeOne();
+        }
+    }
     if (!error.isEmpty() && m_pipe) cancelDecode();
     if (first || finished || !error.isEmpty()) emit ready();
 }
@@ -280,8 +330,10 @@ void PcmTrack::startDecoder()
     if (!ffmpeg.isEmpty() && url.isLocalFile()) {
         QStringList args{"-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1"};
         if (m_origin)
-            args << "-ss" << QString::number(double(m_origin) / format.sampleRate(), 'f', 9);
-        args << "-i" << url.toLocalFile() << "-vn" << "-ac" << QString::number(format.channelCount())
+            args << "-ss" << QString::number(double(m_origin) * speed / format.sampleRate(), 'f', 9);
+        args << "-i" << url.toLocalFile() << "-vn";
+        if (speed != 1) args << "-af" << ("atempo=" + QString::number(speed, 'f', 4));
+        args << "-ac" << QString::number(format.channelCount())
              << "-ar" << QString::number(format.sampleRate()) << "-f"
              << (QSysInfo::ByteOrder == QSysInfo::LittleEndian ? "f32le" : "f32be") << "pipe:1";
         m_pipe = std::make_shared<Pipe>();
@@ -337,7 +389,7 @@ AudioMixer::AudioMixer(int rate, int channels) : m_rate(rate), m_channels(channe
 AudioMixer::Voice AudioMixer::newVoice(const std::shared_ptr<PcmTrack> &track, const QString &id, qint64 frame)
 {
     return {track, id, m_tokenPrefix + QLatin1Char(':') + id + QLatin1Char(':') + QString::number(++m_serial), frame,
-        track ? ReplayGain::scale(track->replayGainInfo, replayGainMode) : 1};
+        track ? track->gainScale(replayGainMode) : 1};
 }
 
 void AudioMixer::clear() { m_current = {}; m_next = {}; m_outgoing = {}; m_startPending = false; m_ended = false; }
@@ -358,11 +410,11 @@ bool AudioMixer::crossfadeTo(const std::shared_ptr<PcmTrack> &track, const QStri
     if (!m_current.track || !track || !std::isfinite(seconds) || seconds <= 0
         || !m_current.track->error.isEmpty() || !track->error.isEmpty()) return false;
     const qint64 requested = qRound64(qMin(seconds, 70.0) * m_rate);
-    if (!m_current.track->contains(m_current.frame) || !track->contains(0)) return false;
+    if (!m_current.track->contains(m_current.frame) || !track->contains(track->audioStart())) return false;
     // Both voices refill independently, even when the overlap exceeds a window.
-    const qint64 length = qMin(requested, qMin(m_current.track->durationFrames() - m_current.frame, track->durationFrames() - 1));
+    const qint64 length = qMin(requested, qMin(m_current.track->audioEnd() - m_current.frame, track->audioEnd() - track->audioStart() - 1));
     if (length <= 0) return false;
-    m_outgoing = m_current; m_current = newVoice(track, id); m_next = {};
+    m_outgoing = m_current; m_current = newVoice(track, id, track->audioStart()); m_next = {};
     m_fadeLength = length; m_fadeFrame = 0;
     m_startPending = true; m_ended = false;
     return true;
@@ -370,6 +422,7 @@ bool AudioMixer::crossfadeTo(const std::shared_ptr<PcmTrack> &track, const QStri
 void AudioMixer::seek(qint64 frame)
 {
     m_current.frame = qMax<qint64>(0, frame);
+    if (m_current.track) m_current.track->refillLimit = loopEnd;
     if (m_current.track) m_current.track->seekTo(m_current.frame);
     m_outgoing = {};
     m_ended = false;
@@ -385,8 +438,8 @@ QPair<qint64, qint64> AudioMixer::transitionPlan(const PcmTrack &from, const Pcm
 {
     const auto requested = qRound64(qBound(0.0, seconds, 70.0) * from.format.sampleRate());
     // Leave at least one frame in the incoming track after the overlap.
-    const auto length = qMin(requested, qMin(from.durationFrames(), qMax<qint64>(0, to.durationFrames() - 1)));
-    return {from.durationFrames() - length, 0};
+    const auto length = qMin(requested, qMin(from.audioEnd(), qMax<qint64>(0, to.audioEnd() - to.audioStart() - 1)));
+    return {from.audioEnd() - length, to.audioStart()};
 }
 
 MixerBlock AudioMixer::render(int requested)
@@ -396,53 +449,67 @@ MixerBlock AudioMixer::render(int requested)
     block.pcm.resize(requested * m_channels * int(sizeof(float)));
     auto *output = reinterpret_cast<float *>(block.pcm.data());
     int rendered = 0;
-    if (m_startPending) { block.events.append(event(MixerEvent::Started, m_current, 0)); m_startPending = false; }
     while (rendered < requested && m_current.track) {
-        const bool canFade = !stopAfterCurrent && crossfadeSeconds > 0 && m_next.track
+        if (m_startPending) {
+            if (m_current.track->audioStart() < 0) { block.waiting = true; break; }
+            if (!m_current.frame && !loopEnd) m_current.frame = m_current.track->audioStart();
+            block.events.append(event(MixerEvent::Started, m_current, rendered));
+            m_startPending = false;
+        }
+        if (loopEnd && (m_current.frame >= loopEnd ||
+            (m_current.track->complete && m_current.frame >= m_current.track->availableEnd()
+             && loopStart < m_current.track->availableEnd()))) {
+            seek(loopStart);
+            block.events.append(event(MixerEvent::Progress, m_current, rendered));
+        }
+        const bool canFade = !loopEnd && !stopAfterCurrent && crossfadeSeconds > 0 && m_next.track
             && m_current.track->hasDuration() && m_next.track->hasDuration()
-            && m_next.track->contains(0) && m_next.track->error.isEmpty();
+            && m_next.track->contains(m_next.track->audioStart()) && m_next.track->error.isEmpty();
         if (!m_outgoing.track && canFade) {
             const auto plan = transitionPlan(*m_current.track, *m_next.track, crossfadeSeconds);
-            if (m_current.frame >= plan.first && m_current.frame < m_current.track->frames()) {
+            if (m_current.frame >= plan.first && m_current.frame < m_current.track->availableEnd()) {
                 m_outgoing = m_current; m_current = m_next; m_next = {};
                 m_current.frame = plan.second;
-                m_fadeLength = m_outgoing.track->durationFrames() - m_outgoing.frame; m_fadeFrame = 0;
+                m_fadeLength = m_outgoing.track->audioEnd() - m_outgoing.frame; m_fadeFrame = 0;
                 block.events.append(event(MixerEvent::Started, m_current, rendered));
             }
         }
-        if (m_current.frame >= m_current.track->frames()) {
+        if (m_current.frame >= m_current.track->availableEnd()) {
             if (!m_current.track->complete) { block.waiting = true; break; }
             // A stale duration estimate can put the incoming EOF inside a fade.
             if (m_outgoing.track) {
                 block.events.append(event(MixerEvent::Finished, m_outgoing, rendered));
                 m_outgoing = {};
             }
-            if (!stopAfterCurrent && gapless && m_next.track && m_next.track->frames() == 0 && m_next.track->error.isEmpty()) { block.waiting = true; break; }
+            if (!stopAfterCurrent && gapless && m_next.track && (!m_next.track->contains(m_next.track->audioStart()) && !m_next.track->complete) && m_next.track->error.isEmpty()) { block.waiting = true; break; }
             block.events.append(event(MixerEvent::Finished, m_current, rendered));
-            if (!stopAfterCurrent && gapless && m_next.track && m_next.track->frames() > 0 && m_next.track->error.isEmpty()) {
+            if (!stopAfterCurrent && gapless && m_next.track && m_next.track->contains(m_next.track->audioStart()) && m_next.track->error.isEmpty()) {
                 m_current = m_next; m_next = {}; m_outgoing = {};
+                m_current.frame = m_current.track->audioStart();
                 block.events.append(event(MixerEvent::Started, m_current, rendered));
                 continue;
             }
             block.events.append(event(MixerEvent::QueueEnded, m_current, rendered)); m_ended = true; break;
         }
         if (m_outgoing.track && (m_outgoing.track->complete || !m_outgoing.track->error.isEmpty())
-            && m_outgoing.frame >= m_outgoing.track->frames()) {
+            && m_outgoing.frame >= m_outgoing.track->availableEnd()) {
             block.events.append(event(MixerEvent::Finished, m_outgoing, rendered));
             m_outgoing = {};
         }
-        int count = int(qMin<qint64>(requested - rendered, m_current.track->frames() - m_current.frame));
-        if (m_outgoing.track) count = int(qMin<qint64>(count, qMin(m_outgoing.track->frames() - m_outgoing.frame, m_fadeLength - m_fadeFrame)));
+        int count = int(qMin<qint64>(requested - rendered, m_current.track->availableEnd() - m_current.frame));
+        if (loopEnd) count = int(qMin<qint64>(count, loopEnd - m_current.frame));
+        if (m_outgoing.track) count = int(qMin<qint64>(count, qMin(m_outgoing.track->availableEnd() - m_outgoing.frame, m_fadeLength - m_fadeFrame)));
         else if (canFade) {
             const auto plan = transitionPlan(*m_current.track, *m_next.track, crossfadeSeconds);
             if (plan.first > m_current.frame) count = int(qMin<qint64>(count, plan.first - m_current.frame));
         }
         if (count <= 0) { block.waiting = true; break; }
+        m_current.track->refillLimit = loopEnd;
         const auto current = m_current.track->readFrames(m_current.frame, count);
         if (current.size() != count * m_channels * int(sizeof(float))) { block.waiting = true; break; }
         const auto *a = reinterpret_cast<const float *>(current.constData());
-        const double gainTarget = ReplayGain::scale(m_current.track->replayGainInfo, replayGainMode);
-        const double outTarget = m_outgoing.track ? ReplayGain::scale(m_outgoing.track->replayGainInfo, replayGainMode) : 1;
+        const double gainTarget = m_current.track->gainScale(replayGainMode);
+        const double outTarget = m_outgoing.track ? m_outgoing.track->gainScale(replayGainMode) : 1;
         const double smoothing = 1 - std::exp(-1.0 / (m_rate * 0.02));
         const auto ramp = [smoothing](Voice &voice, double target) {
             voice.gain += (target - voice.gain) * smoothing;
@@ -465,7 +532,7 @@ MixerBlock AudioMixer::render(int requested)
             }
             m_outgoing.frame += count; m_fadeFrame += count;
             block.events.append(event(MixerEvent::Progress, m_outgoing, rendered + count));
-            if (m_fadeFrame >= m_fadeLength || (m_outgoing.track->complete && m_outgoing.frame >= m_outgoing.track->frames())) { block.events.append(event(MixerEvent::Finished, m_outgoing, rendered + count)); m_outgoing = {}; }
+            if (m_fadeFrame >= m_fadeLength || (m_outgoing.track->complete && m_outgoing.frame >= m_outgoing.track->availableEnd())) { block.events.append(event(MixerEvent::Finished, m_outgoing, rendered + count)); m_outgoing = {}; }
         } else if (gainTarget == 1 && m_current.gain == 1) std::memcpy(output + rendered * m_channels, a, size_t(current.size()));
         else for (int frame = 0; frame < count; ++frame) {
             const auto gain = ramp(m_current, gainTarget);

@@ -142,7 +142,10 @@ QVariantMap readImpl(const QString &path, const QString &artworkDirectory, bool 
     if (auto *audio = file.audioProperties()) {
         result["duration"] = audio->lengthInMilliseconds(); result["sampleRate"] = audio->sampleRate(); result["channels"] = audio->channels();
     }
-    if (withFingerprint) result["revision"] = fingerprint(path);
+    if (withFingerprint) {
+        result["revision"] = fingerprint(path);
+        result["releaseGroupId"] = first(properties, "MUSICBRAINZ_RELEASEGROUPID");
+    }
     if (withFingerprint && result.value("revision").toString().isEmpty()) return failure(QStringLiteral("Couldn't read a complete revision of the song."));
     return result;
 }

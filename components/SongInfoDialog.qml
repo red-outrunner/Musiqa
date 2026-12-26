@@ -7,6 +7,8 @@ Dialog {
     id: root
     font: Theme.controlFont
     property var details: ({})
+    property var tools
+    AudioQuality { id: quality; tools: root.tools; track: root.details }
     signal artistChosen(var credit)
     title: "Song info"
     width: Math.min(Theme.dp(465), parent.width - Theme.gap(24))
@@ -51,8 +53,8 @@ Dialog {
                         value: root.details.albumArtist
                     },
                     {
-                        label: "FORMAT / SIZE",
-                        value: (root.details.format || "") + " · " + (root.details.sizeText || "")
+                        label: "AUDIO QUALITY / SIZE",
+                        value: quality.label + " · " + (root.details.sizeText || "")
                     },
                     {
                         label: "DURATION",

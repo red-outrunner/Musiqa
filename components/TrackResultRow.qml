@@ -23,6 +23,7 @@ ItemDelegate {
     Keys.onReturnPressed: clicked()
     Keys.onMenuPressed: controller.openTrackMenu(track, root)
     onClicked: controller.playTrack(track, playbackModel ? playbackModel.entries() : (playbackTracks || controller.visibleTracks.entries()))
+    TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: root.controller.enqueueTrack(root.track, false) }
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.controller.openTrackMenu(root.track, root) }
     background: Rectangle {
         color: root.selected || root.visualFocus ? Theme.selected : root.current ? Theme.playing : root.hovered ? Theme.hover : "transparent"
@@ -42,6 +43,7 @@ ItemDelegate {
         }
         CoverArt {
             visible: root.showArtwork
+            MixProgress { controller: root.controller; track: root.track }
             Layout.preferredWidth: Theme.dp(42); Layout.preferredHeight: Theme.dp(42)
             albumName: Theme.coverName(root.track); artwork: root.track.artwork || ""; artStyle: root.track.artStyle || 0; radius: Theme.dp(5)
         }

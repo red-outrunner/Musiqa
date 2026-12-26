@@ -8,6 +8,7 @@ Slider {
     property bool volumeControl: false
     property bool muted: false
     property var waveform: null
+    property var loopTools: null
     readonly property var samples: visible && waveform ? waveform.levels : []
     // The two images only repaint as samples arrive. A clip follows playback.
     component Envelope: Canvas {
@@ -104,6 +105,26 @@ Slider {
                     Envelope { width: rail.width; height: parent.height; tint: Theme.accent; levels: control.samples }
                 }
             }
+        }
+        Item {
+            visible: !!control.loopTools && control.loopTools.loopA >= 0
+            x: control.handle.width / 2
+            width: control.travel
+            height: parent.height
+            function at(position) {
+                const fraction = Math.min(1, Math.max(0, position / Math.max(1, control.to)));
+                return width * (control.mirrored ? 1 - fraction : fraction);
+            }
+            readonly property real start: visible ? at(control.loopTools.loopA) : 0
+            readonly property real end: visible && control.loopTools.loopB >= 0 ? at(control.loopTools.loopB) : start
+            Rectangle {
+                x: Math.min(parent.start, parent.end)
+                width: Math.abs(parent.end - parent.start)
+                height: parent.height
+                color: Theme.accent; opacity: 0.18
+            }
+            Rectangle { x: parent.start - 1; width: 2; height: parent.height; color: Theme.accent }
+            Rectangle { x: parent.end - 1; width: 2; height: parent.height; color: Theme.accent }
         }
     }
     handle: Rectangle {

@@ -343,6 +343,11 @@ bool TrackListModel::removeTrackBookmark(const QString &input, const QString &id
 
 void TrackListModel::remapCollectionUrls(const QVariantMap &mapping)
 {
+    const auto oldTags = m_settings.value("library/customTags").toMap();
+    QVariantMap tags;
+    for (auto it = oldTags.cbegin(); it != oldTags.cend(); ++it)
+        tags[mapping.value(it.key(), it.key()).toString()] = it.value();
+    m_settings.setValue("library/customTags", tags);
     auto bookmarks = m_settings.value("collections/bookmarks").toMap();
     for (auto it = mapping.cbegin(); it != mapping.cend(); ++it) {
         if (!bookmarks.contains(it.key())) continue;

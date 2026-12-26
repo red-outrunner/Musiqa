@@ -2,6 +2,7 @@
 #include "playbackworker.h"
 #include "lyricsdocument.h"
 #include "waveform.h"
+#include "listeningtools.h"
 #include <QCoreApplication>
 #include <QEvent>
 #include <QScopedValueRollback>
@@ -45,6 +46,7 @@ QVariantList curveValues(const QVector<double> &curve)
 }
 }
 
+QObject *PlaybackEngine::tools() const { return m_tools; }
 QObject *PlaybackEngine::waveform() const { return m_waveform; }
 
 PlaybackEngine::PlaybackEngine(QObject *parent) : QObject(parent), m_controls(this)
@@ -54,6 +56,7 @@ PlaybackEngine::PlaybackEngine(QObject *parent) : QObject(parent), m_controls(th
     m_waveform = new Waveform(this);
     m_waveformEnabled = m_settings.value("playback/waveformEnabled", false).toBool();
     m_worker = new PlaybackWorker;
+    m_tools = new ListeningTools(this);
     m_worker->moveToThread(&m_audioThread);
     m_audioThread.setObjectName(QStringLiteral("Musica audio"));
     connect(&m_audioThread, &QThread::finished, m_worker, &QObject::deleteLater);
@@ -110,6 +113,7 @@ PlaybackEngine::PlaybackEngine(QObject *parent) : QObject(parent), m_controls(th
     if (!validDeviceKey(m_outputDeviceId)) m_outputDeviceId.clear();
     m_settings.remove("playback/quantize");
     dispatch([this, gapless, crossfade, crossfadeOnSkip, seconds, equalizer, preset, count, custom, outputMode, replayGainMode] {
+        m_worker->setProcessing(1, m_tools->skipSilence());
         m_worker->setWaveformEnabled(m_waveformEnabled);
         m_worker->setGaplessEnabled(gapless);
         m_worker->setCrossfadeEnabled(crossfade);
@@ -132,6 +136,8 @@ PlaybackEngine::~PlaybackEngine()
 {
     // Destroy the device, PCM buffers, decoder sessions and timers on their
     // owning thread before stopping its event loop.
+    m_tools->saveProfile(m_activeOutputKey);
+    m_tools->flush();
     m_audioThread.quit();
     m_audioThread.wait();
     m_worker = nullptr;
@@ -156,6 +162,7 @@ void PlaybackEngine::applySnapshot(const PlaybackSnapshot &state)
     m_snapshot = state;
     if (m_waveformEnabled) m_waveform->update(state.source, state.duration, state.waveform);
     m_snapshotAge.start();
+    if (old.source != state.source) m_tools->resetLoop();
     if (old.entryId != state.entryId) emit entryIdChanged();
     if (old.source != state.source) emit sourceChanged();
     if (old.duration != state.duration) emit durationChanged();
@@ -284,7 +291,12 @@ void PlaybackEngine::updateOutputDevice()
             if (deviceKey(device) == m_outputDeviceId) { selected = device; break; }
     }
     m_outputDeviceName = selected.isNull() ? tr("No audio output") : selected.description();
-    m_activeOutputKey = selected.isNull() ? QString() : deviceKey(selected);
+    const auto key = selected.isNull() ? QString() : deviceKey(selected);
+    if (key != m_activeOutputKey) {
+        m_tools->saveProfile(m_activeOutputKey);
+        m_activeOutputKey = key;
+        m_tools->restoreProfile(key);
+    }
     dispatch([this, selected, interrupted] { if (interrupted) m_worker->pause(); m_worker->setOutputDevice(selected); });
     emit audioOutputChanged();
     if (interrupted) emit outputInterrupted();
@@ -365,10 +377,18 @@ bool PlaybackEngine::importOptions(const QVariantMap &options)
     return true;
 }
 void PlaybackEngine::setSource(const QUrl &url) { dispatch([this, url] { m_worker->setSource(url); }); }
-void PlaybackEngine::setPosition(qint64 position) { dispatch([this, position] { m_worker->setPosition(position); }); }
+void PlaybackEngine::setPosition(qint64 position)
+{
+    if (m_tools->loopB() >= 0 && (position < m_tools->loopA() || position >= m_tools->loopB())) m_tools->clearLoop();
+    dispatch([this, position] { m_worker->setPosition(position); });
+    m_tools->remember(source(), this->position(), duration(), false);
+}
 void PlaybackEngine::playEntry(const QString &id, const QUrl &url, const QVariantMap &info)
 {
-    dispatch([this, id, url, info] { m_worker->playEntry(id, url, info); });
+    m_tools->resetLoop();
+    auto entry = info;
+    entry.insert("analyzedGain", m_tools->gainFor(url));
+    dispatch([this, id, url, entry] { m_worker->playEntry(id, url, entry); });
 }
 bool PlaybackEngine::crossfadeToEntry(const QString &id, const QUrl &url, const QVariantMap &info)
 {
@@ -378,15 +398,19 @@ bool PlaybackEngine::crossfadeToEntry(const QString &id, const QUrl &url, const 
 }
 void PlaybackEngine::prepareNext(const QString &id, const QUrl &url, const QVariantMap &info)
 {
-    dispatch([this, id, url, info] { m_worker->prepareNext(id, url, info); });
+    auto entry = info;
+    entry.insert("analyzedGain", m_tools->gainFor(url));
+    dispatch([this, id, url, entry] { m_worker->prepareNext(id, url, entry); });
 }
 void PlaybackEngine::updateTrackInfo(const QUrl &url, const QVariantMap &info)
 {
-    dispatch([this, url, info] { m_worker->updateTrackInfo(url, info); });
+    auto entry = info;
+    entry.insert("analyzedGain", m_tools->gainFor(url));
+    dispatch([this, url, entry] { m_worker->updateTrackInfo(url, entry); });
 }
 void PlaybackEngine::play() { dispatch([this] { m_worker->play(); }); }
 void PlaybackEngine::pause() { dispatch([this] { m_worker->pause(); }); }
-void PlaybackEngine::stop() { dispatch([this] { m_worker->stop(); }); }
+void PlaybackEngine::stop() { m_tools->resetLoop(); dispatch([this] { m_worker->stop(); }); }
 void PlaybackEngine::checkpoint()
 {
     dispatch([this] { m_worker->checkpoint(); });

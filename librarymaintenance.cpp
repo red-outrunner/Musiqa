@@ -138,7 +138,13 @@ LibraryMaintenance::LibraryMaintenance(TrackListModel *library)
         const auto result = m_worker.result();
         emit busyChanged();
         if (result.contains("error")) { setStatus(result.value("error").toString()); emit error(m_status); return; }
-        if (m_operation == "duplicates") {
+        if (m_operation == "fingerprints") {
+            m_duplicates = result.value("groups").toList();
+            emit duplicateGroupsChanged();
+            setStatus(result.value("canceled").toBool() ? tr("Fingerprint scan canceled.")
+                : tr("%1 possible matches · %2 files skipped").arg(m_duplicates.size()).arg(result.value("skipped").toInt()));
+            emit completed(m_status);
+        } else if (m_operation == "duplicates") {
             m_duplicates = result.value("groups").toList();
             emit duplicateGroupsChanged();
             setStatus(tr("%1 duplicate groups · %2 unreadable or changed files skipped").arg(m_duplicates.size()).arg(result.value("skipped").toInt()));
@@ -285,6 +291,7 @@ bool LibraryMaintenance::applyRelink(const QVariantMap &preview)
 bool LibraryMaintenance::findDuplicates()
 {
     if (!available()) return false;
+    m_cancel = std::make_shared<std::atomic_bool>(false);
     const auto tracks = m_library->tracks(); const auto cancel = m_cancel;
     m_operation = "duplicates"; m_duplicates.clear(); emit duplicateGroupsChanged();
     setStatus(tr("Comparing files by size and SHA-256…"));
@@ -327,7 +334,7 @@ bool LibraryMaintenance::trashDuplicates(const QString &keepUrl, const QStringLi
     QSet<QString> members;
     for (const auto &item : selected.value("tracks").toList()) members.insert(item.toMap().value("fileUrl").toString());
     QStringList urls = removeUrls; urls.removeDuplicates();
-    if (selected.isEmpty() || urls.contains(keepUrl)) { emit error(tr("Keep one file from a reviewed duplicate group.")); return false; }
+    if (selected.value("fingerprint").toBool() || selected.isEmpty() || urls.contains(keepUrl)) { emit error(tr("Keep one file from a reviewed duplicate group.")); return false; }
     for (const auto &url : urls) if (!members.contains(url)) { emit error(tr("Choose files from the same duplicate group.")); return false; }
     const auto expected = selected.value("hash").toString(); const auto cancel = m_cancel;
     m_operation = "trashDuplicates"; setStatus(tr("Checking the selected duplicates before moving them to Trash…"));

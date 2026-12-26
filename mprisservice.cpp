@@ -2,6 +2,7 @@
 
 #if MUSICA_HAS_DBUS
 #include "tracklibrary.h"
+#include "listeningtools.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -34,6 +35,7 @@ MprisService::MprisService(QObject *window, TrackListModel *library, PlaybackEng
     }
     m_registered = true;
     connect(m_player, &PlaybackEngine::playbackStateChanged, this, &MprisService::refresh);
+    connect(static_cast<ListeningTools *>(m_player->tools()), &ListeningTools::processingChanged, this, &MprisService::refresh);
     connect(m_player, &PlaybackEngine::sourceChanged, this, &MprisService::refresh);
     connect(m_player, &PlaybackEngine::durationChanged, this, &MprisService::refresh);
     connect(m_player, &PlaybackEngine::seekableChanged, this, &MprisService::refresh);
@@ -80,15 +82,16 @@ QVariantMap MprisService::playerProperties() const
         const auto art = track.value("artwork").toString();
         if (QUrl(art).isLocalFile()) metadata["mpris:artUrl"] = art;
     }
+    const auto *tools = static_cast<ListeningTools *>(m_player->tools());
     const auto status = m_player->playbackState();
     const int repeat = m_window->property("repeatMode").toInt();
     const int index = m_window->property("currentQueueIndex").toInt();
     const int count = m_window->property("queueCount").toInt();
     return {{"PlaybackStatus", status == QMediaPlayer::PlayingState ? QStringLiteral("Playing") : status == QMediaPlayer::PausedState ? QStringLiteral("Paused") : QStringLiteral("Stopped")},
         {"LoopStatus", repeat == 2 ? QStringLiteral("Track") : repeat == 1 ? QStringLiteral("Playlist") : QStringLiteral("None")},
-        {"Rate", 1.0}, {"Shuffle", m_window->property("shuffleEnabled").toBool()}, {"Metadata", metadata},
+        {"Rate", tools->speed()}, {"Shuffle", m_window->property("shuffleEnabled").toBool()}, {"Metadata", metadata},
         {"Volume", m_window->property("muted").toBool() ? 0.0 : double(m_library->volume())},
-        {"Position", QVariant::fromValue<qlonglong>(m_player->position() * 1000)}, {"MinimumRate", 1.0}, {"MaximumRate", 1.0},
+        {"Position", QVariant::fromValue<qlonglong>(m_player->position() * 1000)}, {"MinimumRate", tools->hasFfmpeg() ? 0.5 : 1.0}, {"MaximumRate", tools->hasFfmpeg() ? 2.0 : 1.0},
         {"CanGoNext", count > 1 && (index + 1 < count || repeat != 0)}, {"CanGoPrevious", count > 1 || hasTrack},
         {"CanPlay", hasTrack || count > 0 || m_library->trackCount() > 0}, {"CanPause", hasTrack},
         {"CanSeek", hasTrack && m_player->isSeekable()}, {"CanControl", true}};
@@ -149,7 +152,10 @@ bool MprisService::handleMessage(const QDBusMessage &message, const QDBusConnect
                 command(QStringLiteral("repeat"), value.toString() == QStringLiteral("Track") ? 2 : value.toString() == QStringLiteral("Playlist") ? 1 : 0);
             else if (property == QStringLiteral("Shuffle") && value.metaType() == QMetaType::fromType<bool>()) command(QStringLiteral("shuffle"), value);
             else if (property == QStringLiteral("Volume") && value.metaType() == QMetaType::fromType<double>()) command(QStringLiteral("volume"), qBound(0.0, value.toDouble(), 1.0));
-            else if (property == QStringLiteral("Rate") && value.metaType() == QMetaType::fromType<double>()) { if (value.toDouble() == 0) command(QStringLiteral("pause")); }
+            else if (property == QStringLiteral("Rate") && value.metaType() == QMetaType::fromType<double>()) {
+                if (value.toDouble() == 0) command(QStringLiteral("pause"));
+                else static_cast<ListeningTools *>(m_player->tools())->setSpeed(value.toDouble());
+            }
             else if (QStringList{"LoopStatus", "Shuffle", "Volume"}.contains(property)) return error(QDBusError::InvalidArgs, QStringLiteral("Invalid property value"));
             else return error(QDBusError::PropertyReadOnly, QStringLiteral("Read-only property"));
             return reply();

@@ -14,6 +14,8 @@
 #include <memory>
 
 #include "tracklibrary.h"
+#include "librarystudio.h"
+#include <QProcess>
 #include "artworkcache.h"
 #include "displaysettings.h"
 #include "sharing.h"
@@ -71,6 +73,8 @@ int main(int argc, char *argv[])
         if (result == ApplicationRequests::Failed) { qCritical().noquote() << requests->errorString(); return 1; }
     }
 
+    // The IPC endpoint remains common to all libraries, including Open With.
+    if (!preview) LibraryStudio::selectStartupProfile();
     qmlRegisterType<TrackListModel>("MusicPlayer", 1, 0, "TrackListModel");
     qmlRegisterType<PlaybackEngine>("MusicPlayer", 1, 0, "PlaybackEngine");
     qmlRegisterType<DisplaySettings>("MusicPlayer", 1, 0, "DisplaySettings");
@@ -89,6 +93,9 @@ int main(int argc, char *argv[])
 
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     auto *library = window->findChild<TrackListModel *>(QStringLiteral("library"));
+    bool restart = false;
+    if (!preview) QObject::connect(static_cast<LibraryStudio *>(library->studio()), &LibraryStudio::restartRequested,
+        window, [&restart, window] { restart = true; QMetaObject::invokeMethod(window, "quitPlayer"); });
     auto *player = window->findChild<PlaybackEngine *>(QStringLiteral("player"));
     MprisService desktopControls(window, library, player);
     WindowsMediaControls windowsControls(window, library, player);
@@ -138,5 +145,11 @@ int main(int argc, char *argv[])
             app.exit(saved && !qmlWarnings ? 0 : 1);
         });
     }
-    return app.exec();
+    const auto result = app.exec();
+    if (restart) {
+        requests.reset();
+        if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList{}))
+            qWarning() << "Open Musica again to finish switching libraries.";
+    }
+    return result;
 }

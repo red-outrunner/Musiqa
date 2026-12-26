@@ -10,7 +10,6 @@ Item {
     readonly property var expandedAlbums: controller.expandedArtistAlbums
     property var albumSongs: ({})
     property var rowOffsets: [0]
-    property int scrollRevision: 0
     readonly property real scrollPosition: {
         const y = albumList.contentY, origin = albumList.originY, count = rows.count, offsets = rowOffsets;
         const index = albumList.indexAt(1, y + 1), item = index >= 0 ? albumList.itemAtIndex(index) : null;
@@ -23,7 +22,6 @@ Item {
     Binding { target: root.albums; property: "collectionId"; value: root.controller.collectionId }
     function rebuild() {
         const previous = pendingScrollOffset >= 0 ? pendingScrollOffset : scrollPosition, entries = [], loaded = ({});
-        const revision = ++scrollRevision;
         for (let index = 0; index < albums.count; ++index) {
             const album = albums.get(index);
             entries.push({rowKey: "album:" + album.id, rowKind: "album", entry: album});
@@ -59,10 +57,8 @@ Item {
             }
             if (JSON.stringify(rows.get(index).entry) !== JSON.stringify(entry.entry)) rows.setProperty(index, "entry", entry.entry);
         }
-        Qt.callLater(function() {
-            if (revision !== root.scrollRevision) return;
-            root.applyScroll(previous); root.pendingScrollOffset = -1;
-        });
+        pendingScrollOffset = previous;
+        restoreAfterLayout.restart();
     }
     function applyScroll(offset) {
         if (!rows.count) return;
@@ -77,7 +73,20 @@ Item {
         const item = albumList.itemAtIndex(first);
         if (item) albumList.contentY = item.y + wanted - rowOffsets[first];
     }
-    function restoreScroll(offset) { pendingScrollOffset = Math.max(0, offset); refresh.restart(); }
+    // A pane-owned timer cancels pending work when navigation unloads this page.
+    Timer {
+        id: restoreAfterLayout
+        interval: 0
+        onTriggered: {
+            root.applyScroll(root.pendingScrollOffset);
+            root.pendingScrollOffset = -1;
+        }
+    }
+    function restoreScroll(offset) {
+        restoreAfterLayout.stop();
+        pendingScrollOffset = Math.max(0, offset);
+        refresh.restart();
+    }
     function toggleAlbum(id) {
         controller.expandedArtistAlbums = expandedAlbums.indexOf(id) < 0 ? expandedAlbums.concat([id]) : expandedAlbums.filter(value => value !== id);
         rebuild();

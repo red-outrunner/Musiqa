@@ -80,7 +80,7 @@ QImage blurCover(QImage image, int radius)
                 r += qRed(pixel); g += qGreen(pixel); b += qBlue(pixel);
             }
             for (int x = 0; x < edge; ++x) {
-                reinterpret_cast<QRgb *>(next.scanLine(x))[y] = qRgb(r / span, g / span, b / span);
+                reinterpret_cast<QRgb *>(next.scanLine(x))[y] = qRgb((r + radius) / span, (g + radius) / span, (b + radius) / span);
                 const auto a = row[qMax(0, x - radius)], z = row[qMin(edge - 1, x + radius + 1)];
                 r += qRed(z) - qRed(a); g += qGreen(z) - qGreen(a); b += qBlue(z) - qBlue(a);
             }
@@ -101,7 +101,12 @@ QImage ArtworkProvider::requestImage(const QString &id, QSize *size, const QSize
         auto image = requestImage(source, nullptr, QSize(edge, edge));
         if (image.isNull()) return {};
         if (size) *size = image.size();
-        return blurCover(image, blur ? 1 + blur * 32 / 100 : 0);
+        if (!blur) return image;
+        // Give subtle blur finer steps and let the upper range diffuse even
+        // large shapes. The sliding window keeps the work bounded at full blur.
+        const double strength = blur / 100.0;
+        const int radius = qMax(1, qRound(edge * strength * (0.06 + 0.38 * strength)));
+        return blurCover(image, radius);
     }
     if (id.startsWith("print/")) {
         const auto name = QUrl::fromPercentEncoding(id.mid(6).toUtf8());

@@ -324,6 +324,24 @@ QStringList LibraryDatabase::ids(const QString &kind, const LibraryQuery &filter
     QStringList result; if (query.exec()) while (query.next()) result.append(query.value(0).toString());
     return result;
 }
+QVariantList LibraryDatabase::songDurations(const QStringList &urls) const
+{
+    // Fetch only numeric durations. Preserve queue order and duplicates.
+    QVariantList result;
+    result.reserve(urls.size());
+    for (qsizetype first = 0; first < urls.size(); first += 256) {
+        const auto batch = urls.mid(first, 256);
+        QSqlQuery query(m_db);
+        query.prepare("SELECT id,duration FROM entries WHERE kind='song' AND id IN ("
+                      + QStringList(batch.size(), "?").join(',') + ')');
+        for (const auto &url : batch) query.addBindValue(url);
+        QHash<QString, qint64> lengths;
+        if (query.exec()) while (query.next()) lengths.insert(query.value(0).toString(), query.value(1).toLongLong());
+        for (const auto &url : batch) result.append(lengths.value(url));
+    }
+    return result;
+}
+
 QStringList LibraryDatabase::matchingSongUrls(const QStringList &urls, const QString &search) const
 {
     const auto selected = QSet<QString>(urls.cbegin(), urls.cend()).values();

@@ -11,6 +11,7 @@ Rectangle {
     readonly property var track: controller.currentTrack
     readonly property bool stacked: width < Theme.dp(1100)
     function focusCover() { coverButton.forceActiveFocus(Qt.TabFocusReason); }
+    signal coverOpened(Item button)
     signal transitionsRequested()
     signal sleepRequested()
     implicitHeight: Math.max(Theme.dp(104), footerGrid.implicitHeight + Theme.gap(24))
@@ -44,10 +45,13 @@ Rectangle {
                 Layout.preferredWidth: Theme.dp(44); Layout.preferredHeight: Theme.dp(44)
                 padding: 0; enabled: !!root.track
                 Accessible.name: "Open now playing"
-                ToolTip.visible: hovered && enabled; ToolTip.text: "Open now playing"
+                ToolTip.visible: hovered && enabled; ToolTip.text: "Open Now Playing · Double-click for fullscreen"
                 background: Item {}
                 contentItem: CoverArt { radius: Theme.dp(7); albumName: Theme.coverName(root.track); artwork: root.track ? root.track.artwork : ""; artStyle: root.track ? root.track.artStyle : 0; opacity: root.track ? 1 : 0.65 }
-                onClicked: root.controller.toggleNowPlaying(visualFocus)
+                onClicked: {
+                    if (!visualFocus) root.coverOpened(coverButton);
+                    root.controller.toggleNowPlaying(visualFocus);
+                }
             }
             ColumnLayout {
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -131,14 +135,17 @@ Rectangle {
             Layout.columnSpan: 1
             Layout.fillWidth: true
             spacing: Theme.gap(8)
-            Text {
-                text: root.controller.formatTime((root.visible && root.controller.uiActive ? root.player.position : 0)); color: Theme.muted
-                font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(9)
-                Layout.preferredWidth: Math.max(implicitWidth, Theme.dp(32))
+            TimeButton {
+                objectName: "footerTime"
+                elapsed: root.visible && root.controller.uiActive ? root.player.position : 0
+                duration: root.player.duration
+                remaining: root.controller.showRemaining
+                onClicked: root.controller.showRemaining = !root.controller.showRemaining
             }
             PlaybackSlider {
                 id: progress
                 objectName: "progressSlider"
+                loopTools: root.player.tools
                 waveform: root.player.waveformEnabled ? root.player.waveform : null
                 verticalPadding: 1
                 Layout.fillWidth: true; Layout.minimumWidth: Theme.dp(60)
@@ -170,22 +177,29 @@ Rectangle {
                 objectName: "playerMoreButton"; symbol: "more"; label: "More playback options"
                 Layout.preferredWidth: Theme.dp(28); Layout.preferredHeight: Theme.dp(28)
                 padding: Theme.gap(6)
-                checked: root.player.crossfadeEnabled || root.player.sleepAfterTrack || root.player.sleepRemainingMs > 0 || root.player.equalizerEnabled
+                checked: root.player.tools.loopB >= 0 || root.player.tools.speed !== 1 || root.player.crossfadeEnabled || root.player.sleepAfterTrack || root.player.sleepRemainingMs > 0 || root.player.equalizerEnabled
                 onClicked: playerMore.popup()
                 Menu {
                     id: playerMore
                     objectName: "playerMoreMenu"
                     font: Theme.controlFont
                     MenuItem { objectName: "crossfadeSettingsButton"; text: "Gapless / crossfade · " + (root.player.crossfadeEnabled ? root.player.crossfadeSeconds + " s" : "Off"); onTriggered: root.transitionsRequested() }
+                    MenuItem {
+                        objectName: "mixControlsButton"
+                        text: "Speed and A–B repeat · " + root.player.tools.speed + "×" + (root.player.tools.loopB >= 0 ? " · Looping" : "")
+                        onTriggered: root.controller.openMixControls()
+                    }
                     MenuItem { objectName: "sleepTimerButton"; text: "Sleep timer" + (root.player.sleepAfterTrack || root.player.sleepRemainingMs > 0 ? " · Active" : ""); onTriggered: root.sleepRequested() }
+                    MenuItem { objectName: "paletteButton"; text: "Command palette  " + Theme.preferences.shortcuts.palette; onTriggered: root.controller.openCommands() }
                     MenuItem { objectName: "audioSettingsButton"; text: "Audio output & equalizer…"; onTriggered: root.controller.openAudioSettings() }
                 }
             }
-            IconButton {
-                objectName: "muteButton"; symbol: root.controller.muted || root.library.volume === 0 ? "mute" : "volume"
+            VolumeButton {
+                objectName: "muteButton"
+                muted: root.controller.muted; volume: root.library.volume
+                onAdjusted: level => { root.library.volume = level; root.controller.muted = false; }
                 Layout.preferredWidth: Theme.dp(28); Layout.preferredHeight: Theme.dp(28)
                 padding: Theme.gap(6)
-                label: root.controller.muted ? "Unmute" : "Mute"
                 onClicked: root.controller.muted = !root.controller.muted
             }
             PlaybackSlider {

@@ -12,6 +12,7 @@
 class PlaybackWorker;
 class LyricsDocument;
 class Waveform;
+class ListeningTools;
 
 class PlaybackEngine : public QObject
 {
@@ -41,6 +42,7 @@ class PlaybackEngine : public QObject
     Q_PROPERTY(QString outputDeviceName READ outputDeviceName NOTIFY audioOutputChanged)
     Q_PROPERTY(QString replayGainMode READ replayGainMode WRITE setReplayGainMode NOTIFY replayGainChanged)
     Q_PROPERTY(QObject *lyrics READ lyrics CONSTANT)
+    Q_PROPERTY(QObject *tools READ tools CONSTANT)
     Q_PROPERTY(QObject *waveform READ waveform CONSTANT)
     Q_PROPERTY(bool waveformEnabled READ waveformEnabled WRITE setWaveformEnabled NOTIFY waveformEnabledChanged)
     Q_PROPERTY(bool economyMode READ economyMode WRITE setEconomyMode NOTIFY optionsChanged)
@@ -86,6 +88,7 @@ public:
     QString replayGainMode() const { return m_snapshot.replayGainMode; }
     void setReplayGainMode(const QString &mode);
     QObject *lyrics() const;
+    QObject *tools() const;
     QObject *waveform() const;
     bool waveformEnabled() const { return m_waveformEnabled; }
     void setWaveformEnabled(bool enabled);
@@ -135,6 +138,8 @@ signals:
     void listeningProgress(const QString &token, const QUrl &url, qint64 position, qint64 duration, bool playing, bool finished, qint64 timestamp);
     void listeningSeeked(const QString &token, qint64 position, qint64 timestamp);
 private:
+    friend class ListeningTools;
+    ListeningTools *m_tools = nullptr;
     void dispatch(const std::function<void()> &command);
     void applySnapshot(const PlaybackSnapshot &snapshot);
     void updateVolume();

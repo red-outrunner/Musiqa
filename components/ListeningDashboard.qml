@@ -9,6 +9,8 @@ Flickable {
     readonly property var recentTracks: recentOrder.ordered(statistics.recent || [])
     readonly property real chartMaximum: Math.max(60000, ...(statistics.days || []).map(day => day.ms))
     signal playTrack(var track)
+    signal queueTrack(var track)
+    property var controller: null
     component DashboardRow: ItemDelegate {
         focusPolicy: Qt.StrongFocus
         Keys.onReturnPressed: clicked()
@@ -148,8 +150,9 @@ Flickable {
                         Layout.fillWidth: true
                         Layout.preferredHeight: Theme.rowHeight(57)
                         onClicked: root.playTrack(modelData)
+                        TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: root.queueTrack(parent.modelData) }
                         contentItem: RowLayout {
-                            CoverArt { albumName: Theme.coverName(modelData); artwork: modelData.artwork || ""; artStyle: modelData.artStyle || 0; Layout.preferredWidth: Theme.dp(36); Layout.preferredHeight: Theme.dp(36); radius: Theme.dp(5) }
+                            CoverArt { MixProgress { controller: root.controller; track: modelData } albumName: Theme.coverName(modelData); artwork: modelData.artwork || ""; artStyle: modelData.artStyle || 0; Layout.preferredWidth: Theme.dp(36); Layout.preferredHeight: Theme.dp(36); radius: Theme.dp(5) }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: Theme.gap(4)
@@ -202,8 +205,9 @@ Flickable {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.rowHeight(55)
                 onClicked: root.playTrack(modelData)
+                TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: root.queueTrack(parent.modelData) }
                 contentItem: RowLayout {
-                    CoverArt { albumName: Theme.coverName(modelData); artwork: modelData.artwork || ""; artStyle: modelData.artStyle || 0; Layout.preferredWidth: Theme.dp(36); Layout.preferredHeight: Theme.dp(36); radius: Theme.dp(5) }
+                    CoverArt { MixProgress { controller: root.controller; track: modelData } albumName: Theme.coverName(modelData); artwork: modelData.artwork || ""; artStyle: modelData.artStyle || 0; Layout.preferredWidth: Theme.dp(36); Layout.preferredHeight: Theme.dp(36); radius: Theme.dp(5) }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.gap(4)

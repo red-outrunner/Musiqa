@@ -51,6 +51,9 @@ public:
     PlaybackSnapshot snapshot();
     void setVolume(float volume);
     void setWaveformEnabled(bool enabled);
+    void setProcessing(double speed, bool skipSilence);
+    void setLoop(qint64 start, qint64 end);
+    void applyAnalysis(const QUrl &url, const QVariantMap &gain);
     void setEconomyMode(bool enabled) { m_economyMode = enabled; emit optionsChanged(); }
     void recoverAudioOutput() { rebuildOutputForDevice(m_device); }
     void setEqualizerEnabled(bool enabled);
@@ -91,7 +94,7 @@ private:
     void pump();
     void deliverEvents();
     void resetOutput();
-    void rebuildOutputForDevice(const QAudioDevice &device);
+    void rebuildOutputForDevice(const QAudioDevice &device, bool force = false);
     void setState(QMediaPlayer::PlaybackState state);
     void setStatus(QMediaPlayer::MediaStatus status);
     void configureMixer();
@@ -121,6 +124,9 @@ private:
     qint64 m_audioOrigin = 0, m_pausedAt = 0;
     qint64 m_sleepLength = 0;
     bool m_sleepAfterTrack = false;
+    double m_speed = 1;
+    bool m_skipSilence = false;
+    qint64 m_loopStart = 0, m_loopEnd = 0;
     bool m_waveformEnabled = false;
     bool m_economyMode = false;
     qint64 m_lastPositionPublish = -1000;

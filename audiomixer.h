@@ -24,7 +24,17 @@ public:
     bool contains(qint64 frame) const { return frame >= m_first && frame < m_frames; }
     void setInfo(const QVariantMap &info);
     void loadReplayGain(const QString &mode);
-    QVariantMap replayGainInfo;
+    QVariantMap replayGainInfo, analyzedGain;
+    double gainScale(const QString &mode) const;
+    // The ring stores output frames. File timestamps stay in source time.
+    double speed = 1;
+    bool skipSilence = false;
+    qint64 resumeMs = 0, refillLimit = 0;
+    qint64 mediaTime(qint64 frame) const { return qRound64(frame * 1000.0 * speed / format.sampleRate()); }
+    qint64 frameAt(qint64 ms) const { return qRound64(ms * (format.sampleRate() / 1000.0) / speed); }
+    qint64 audioStart() const { return resumeMs ? frameAt(resumeMs) : (m_introPending ? -1 : m_audioStart); }
+    qint64 audioEnd() const { return complete ? m_frames - m_trimEnd : durationFrames(); }
+    qint64 availableEnd() const { return m_frames - m_trimEnd; }
     void setWaveformEnabled(bool enabled);
     QByteArray waveform;
     bool append(const char *data, qint64 bytes);
@@ -52,6 +62,9 @@ private:
     qint64 m_discard = 0;
     qint64 m_frames = 0;
     qint64 m_estimatedFrames = 0;
+    qint64 m_audioStart = 0, m_lastSound = 0, m_trimEnd = 0;
+    bool m_introPending = false;
+    void inspectSilence(const char *data, int frames);
     QString m_gainMode;
     QStringList m_albumFiles;
     QStringList m_requestedFiles;
@@ -94,6 +107,7 @@ public:
     const Voice &current() const { return m_current; }
     const Voice &next() const { return m_next; }
     const Voice &outgoing() const { return m_outgoing; }
+    qint64 loopStart = 0, loopEnd = 0;
     bool gapless = true;
     double crossfadeSeconds = 0;
     bool stopAfterCurrent = false;

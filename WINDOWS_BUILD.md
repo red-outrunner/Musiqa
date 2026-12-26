@@ -21,7 +21,8 @@ Published packages are available from [Releases](https://github.com/red-outrunne
   through `CMAKE_PREFIX_PATH`.
 - `ffmpeg` and `ffprobe` on PATH for the metadata/audio integration tests.
   End users can play supported formats using Qt's deployed multimedia backend
-  without the standalone FFmpeg executable.
+  without the standalone FFmpeg executable. Pitch-preserving speed and
+  loudness analysis use `ffmpeg`, and embedded chapters use `ffprobe`.
 
 Use matching MSVC Qt and TagLib libraries with the same architecture. Native
 Windows media controls use the Windows SDK's C++/WinRT interfaces. The included

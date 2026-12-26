@@ -13,6 +13,7 @@
 #include <memory>
 
 class LibraryMaintenance;
+class LibraryStudio;
 class PlaylistMigration;
 
 class TrackListModel : public QObject
@@ -43,6 +44,7 @@ class TrackListModel : public QObject
     Q_PROPERTY(QString activeQueueId READ activeQueueId NOTIFY savedQueuesChanged)
     Q_PROPERTY(bool pagedLibrary READ pagedLibrary NOTIFY tracksChanged)
     Q_PROPERTY(int residentTrackCount READ residentTrackCount NOTIFY residentTracksChanged)
+    Q_PROPERTY(QObject *studio READ studio CONSTANT)
     Q_PROPERTY(QObject *maintenance READ maintenance CONSTANT)
     Q_PROPERTY(QObject *playlistMigration READ playlistMigration CONSTANT)
     Q_PROPERTY(QVariantList pinnedCollections READ pinnedCollections NOTIFY collectionToolsChanged)
@@ -58,6 +60,7 @@ public:
     QVariantList tracks() const;
     bool pagedLibrary() const { return m_database && m_database->valid(); }
     int residentTrackCount() const { return m_tracks.size(); }
+    QObject *studio();
     QObject *maintenance();
     QObject *playlistMigration();
     bool openingFiles() const { return m_openWatcher.isRunning() || !m_openFileRequests.isEmpty() || !m_activeOpenRequest.isEmpty(); }
@@ -110,6 +113,7 @@ public:
     Q_INVOKABLE void addFolder(const QUrl &folder);
     Q_INVOKABLE void addFiles(const QList<QUrl> &files);
     Q_INVOKABLE void toggleFavorite(const QString &fileUrl);
+    Q_INVOKABLE QVariantList queueDurations(const QStringList &urls) const;
     Q_INVOKABLE QVariantMap trackForUrl(const QString &fileUrl) const;
     Q_INVOKABLE QVariantList tracksForGroup(const QString &kind, const QString &id) const;
     Q_INVOKABLE QVariantMap genreForTag(const QString &tag) const;
@@ -188,6 +192,8 @@ private:
     QList<PlaylistEdit> m_playlistEdits;
     int m_suppressPlaylistUndo = 0;
     friend class LibraryMaintenance;
+    friend class LibraryStudio;
+    LibraryStudio *m_studio = nullptr;
     void initializeCollectionTools();
     void processOpenRequests();
     QVariantList requestedTracks(const QVariantMap &request) const;

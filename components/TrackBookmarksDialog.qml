@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Layouts
 import MusicPlayer 1.0
 import "TimeFormat.js" as TimeFormat
@@ -11,6 +12,8 @@ Dialog {
     property var track: null
     property real position: 0
     property var bookmarks: []
+    readonly property var tools: controller ? controller.playbackBackend.tools : null
+    readonly property var entries: bookmarks.concat(tools ? tools.chapters : []).sort((a, b) => a.position - b.position)
     property string editingId: ""
     property string errorMessage: ""
     readonly property bool busy: false
@@ -30,13 +33,22 @@ Dialog {
         if (time < 0) { errorMessage = "Enter a timestamp as m:ss or h:mm:ss."; return; }
         if (library.saveTrackBookmark(track.fileUrl, time, nameField.text, editingId)) resetEditor();
     }
-    onOpened: { reload(); resetEditor(); }
+    onOpened: {
+        reload(); resetEditor();
+        if (track && tools) tools.readChapters(track.fileUrl, "");
+    }
+    NativeDialogs.FileDialog {
+        id: cueDialog
+        title: "Select a cue sheet for this mix"
+        nameFilters: ["Cue sheets (*.cue *.CUE)"]
+        onAccepted: root.tools.readChapters(root.track.fileUrl, selectedFile)
+    }
     Connections {
         target: root.library
         function onBookmarksChanged(url) { if (root.track && root.track.fileUrl === url && root.visible) root.reload(); }
         function onImportError(message) { if (root.visible) root.errorMessage = message; }
     }
-    title: "Track bookmarks"
+    title: "Chapters and bookmarks"
     font: Theme.controlFont
     modal: true
     anchors.centerIn: parent
@@ -53,12 +65,20 @@ Dialog {
     contentItem: ColumnLayout {
         spacing: Theme.gap(12)
         Text { text: root.track ? root.track.title : "No song selected"; color: Theme.text; font: Theme.controlFont; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { text: root.bookmarks.length ? "Select a bookmark to play from its timestamp." : "Save a named timestamp in this song."; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+        RowLayout {
+            Layout.fillWidth: true
+            Text {
+                text: root.tools ? root.tools.chapterStatus : "Save named timestamps in this song."
+                color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+            }
+            ActionButton { objectName: "openCueSheet"; text: "Open .cue"; primary: false; enabled: !!root.tools; onClicked: cueDialog.open() }
+        }
         ListView {
             objectName: "trackBookmarkList"
             Layout.fillWidth: true; Layout.fillHeight: true
             clip: true; spacing: Theme.gap(4)
-            model: root.bookmarks
+            model: root.entries
             ScrollBar.vertical: ScrollBar {}
             delegate: ItemDelegate {
                 id: row
@@ -73,11 +93,13 @@ Dialog {
                     Text { text: TimeFormat.duration(row.modelData.position); color: Theme.accent; font: Theme.controlFont }
                     Text { text: row.modelData.name; color: Theme.text; font: Theme.controlFont; elide: Text.ElideRight; Layout.fillWidth: true }
                     IconButton {
+                        visible: !!row.modelData.id
                         objectName: "editTrackBookmark" + row.index
                         symbol: "edit"; label: "Edit bookmark"
                         onClicked: { root.editingId = row.modelData.id; nameField.text = row.modelData.name; timestamp.text = TimeFormat.duration(row.modelData.position); root.errorMessage = ""; }
                     }
-                    IconButton { objectName: "removeTrackBookmark" + row.index; symbol: "close"; label: "Remove bookmark"; onClicked: root.library.removeTrackBookmark(root.track.fileUrl, row.modelData.id) }
+                    Label { visible: !row.modelData.id; text: "Chapter"; color: Theme.muted; font: Theme.controlFont }
+                    IconButton { visible: !!row.modelData.id; objectName: "removeTrackBookmark" + row.index; symbol: "close"; label: "Remove bookmark"; onClicked: root.library.removeTrackBookmark(root.track.fileUrl, row.modelData.id) }
                 }
             }
         }

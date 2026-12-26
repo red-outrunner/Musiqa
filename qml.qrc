@@ -3,6 +3,7 @@
         <file>main.qml</file>
         <file>components/Theme.qml</file>
         <file>components/TimeFormat.js</file>
+        <file>components/SmartShuffle.js</file>
         <file>components/PinnedCollectionsPane.qml</file>
         <file>components/FolderBrowserPane.qml</file>
         <file>components/SmartPlaylistEditor.qml</file>
@@ -24,6 +25,7 @@
         <file>components/CacheSettings.qml</file>
         <file>components/DisplaySettingsDialog.qml</file>
         <file>components/AppearanceControls.qml</file>
+        <file>components/ArtworkBackdrop.qml</file>
         <file>components/DesktopSettings.qml</file>
         <file>components/PlaylistMigrationDialog.qml</file>
         <file>components/Icon.qml</file>
@@ -40,6 +42,17 @@
         <file>components/AlbumEditorDialog.qml</file>
         <file>components/ListeningDashboard.qml</file>
         <file>components/PlaybackOptions.qml</file>
+        <file>components/LibraryWorkspace.qml</file>
+        <file>components/LibraryProfiles.qml</file>
+        <file>components/QueueTime.qml</file>
+        <file>components/CommandPalette.qml</file>
+        <file>components/QuickSettings.js</file>
+        <file>components/FocusPlayer.qml</file>
+        <file>components/VolumeButton.qml</file>
+        <file>components/TimeButton.qml</file>
+        <file>components/AudioQuality.qml</file>
+        <file>components/MixProgress.qml</file>
+        <file>components/MixControls.qml</file>
         <file>components/SleepTimerPopup.qml</file>
         <file>components/MetadataEditor.qml</file>
         <file>components/MetadataTextField.qml</file>

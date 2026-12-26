@@ -57,6 +57,10 @@ Waveforms are off by default. While disabled, the player skips waveform measurem
 
 Queue position and listening history have 30-second periodic checkpoints. Queue edits, qualified plays and normal shutdown can also trigger saves. A crash may lose the latest interval of progress. The playback state file includes all saved queues and history, so larger histories can increase the size of each save.
 
+Changing speed or silence skipping reopens the decoder at the current timestamp. The rolling window stays bounded in output frames. A–B repeat limits further prefetch to the end of the selection. A loop longer than the retained audio window may need to seek and refill on each pass.
+
+Loudness analysis is started explicitly in Audio output. It uses a single background FFmpeg process at a time with a 30× input rate limit. Results are keyed by the local URL and checked against file size and modification time. Chapter probing runs only when the chapters panel is opened.
+
 ### Playback startup comparison
 
 On 23 December 2026, two local runs per build used a fresh profile, Qt's offscreen software renderer and a queue of three identical ten-minute silent MP3s (44.1 kHz stereo, 128 kb/s). The measurement covers the first four seconds after FFmpeg appeared. It sums user and system CPU time for the player and its live and exited children across all cores.

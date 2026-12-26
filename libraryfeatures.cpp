@@ -534,6 +534,7 @@ void TrackListModel::collectListening(const QString &url, qint64 audibleMs, bool
     if ((audibleMs <= 0 && !qualified) || trackForUrl(url).isEmpty()) return;
     const auto now = QDateTime::currentDateTime();
     const QString day = now.date().toString(Qt::ISODate);
+    const bool newDay = !m_dailyListening.contains(day);
     auto daily = m_dailyListening.value(day).toMap();
     auto totals = daily.value(url).toMap();
     totals["ms"] = totals.value("ms").toLongLong() + audibleMs;
@@ -556,9 +557,12 @@ void TrackListModel::collectListening(const QString &url, qint64 audibleMs, bool
     event["qualified"] = event.value("qualified").toBool() || qualified;
     m_recentListening[eventRow] = event;
     while (m_recentListening.size() > 500) m_recentListening.removeLast();
-    const QString oldest = now.date().addDays(-90).toString(Qt::ISODate);
-    for (auto it = m_dailyListening.begin(); it != m_dailyListening.end();)
-        if (it.key() < oldest) it = m_dailyListening.erase(it); else ++it;
+    // Retain this year and the two preceding years for dated recaps.
+    if (newDay) {
+        const auto oldest = QDate(now.date().year() - 2, 1, 1).toString(Qt::ISODate);
+        while (!m_dailyListening.isEmpty() && m_dailyListening.firstKey() < oldest)
+            m_dailyListening.erase(m_dailyListening.begin());
+    }
     if (!m_historySaveTimer.isActive()) m_historySaveTimer.start();
     if (qualified) emit historyChanged();
     else if (!m_dashboardTimer.isActive()) m_dashboardTimer.start();

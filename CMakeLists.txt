@@ -65,7 +65,7 @@ if(NOT MUSICA_TAGLIB_TARGET)
 endif()
 
 add_library(musica_library STATIC tracklibrary.cpp tracklibrary.h libraryfeatures.cpp librarymodels.cpp librarymodels.h albumgrouping.cpp albumgrouping.h listeninghistory.cpp listeninghistory.h mprisservice.cpp mprisservice.h)
-target_sources(musica_library PRIVATE musiclibrary.cpp waveform.cpp waveform.h audiomixer.cpp audiomixer.h playbackengine.cpp playbackengine.h)
+target_sources(musica_library PRIVATE musiclibrary.cpp librarystudio.h librarystudio.cpp discovery.cpp onlineartwork.cpp fingerprints.cpp listeningtools.h listeningtools.cpp audioquality.cpp mixchapters.cpp gainanalysis.cpp waveform.cpp waveform.h audiomixer.cpp audiomixer.h playbackengine.cpp playbackengine.h)
 target_sources(musica_library PRIVATE playbackworker.cpp playbackworker.h playbackstate.h)
 target_sources(musica_library PRIVATE desktopenvironment.cpp desktopenvironment.h appdiagnostics.cpp appdiagnostics.h windowsmediacontrols.cpp windowsmediacontrols.h)
 target_sources(musica_library PRIVATE playlistmigration.cpp playlistmigration.h)

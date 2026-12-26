@@ -25,6 +25,8 @@ public:
     Q_INVOKABLE QVariantMap previewRelink(const QUrl &oldFolder, const QUrl &newFolder) const;
     Q_INVOKABLE bool applyRelink(const QVariantMap &preview);
     Q_INVOKABLE bool findDuplicates();
+    Q_INVOKABLE bool findFingerprints();
+    Q_INVOKABLE void cancelFingerprints();
     Q_INVOKABLE bool trashDuplicates(const QString &keepUrl, const QStringList &removeUrls);
     Q_INVOKABLE bool createBackup(const QUrl &file, const QVariantMap &extraSettings = {});
     Q_INVOKABLE QVariantMap inspectBackup(const QUrl &file) const;

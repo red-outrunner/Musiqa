@@ -2,6 +2,8 @@
 
 The application is written in C++17 and QML. A code editor is optional.
 
+For pitch-preserving playback speed and loudness analysis, install `ffmpeg` with the `atempo` and `replaygain` filters. Install `ffprobe` to read embedded chapters. Both executables should be on PATH. Cue sheets and bookmarks work without them. Audio fingerprinting requires the optional Chromaprint muxer. Check for `chromaprint` in the output of `ffmpeg -muxers`.
+
 ## Linux
 
 Install a C++17 compiler, CMake 3.21+, a supported generator, Qt 6.3+ development packages, and TagLib 2+. Required Qt modules are Core, Gui, Qml, Quick, QuickControls2, Multimedia, Concurrent, Sql, Network, and DBus. Runtime packages must include the SQLite SQL driver, Qt Quick Controls/Dialogs, and the SVG image plugin.

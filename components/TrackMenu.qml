@@ -61,6 +61,8 @@ Menu {
         text: "Edit metadata & cover…"
         onTriggered: root.actionRequested("editMetadata")
     }
+    MenuItem { objectName: "menuTags"; text: "Custom tags…"; onTriggered: root.actionRequested("tags") }
+    MenuItem { objectName: "menuArtistRadio"; text: "Artist radio"; onTriggered: root.actionRequested("radio") }
     MenuItem { objectName: "menuTrackBookmarks"; text: "Track bookmarks…"; onTriggered: root.actionRequested("bookmarks") }
     MenuItem { objectName: "menuTrackLyrics"; text: "Offline lyrics…"; onTriggered: root.actionRequested("lyrics") }
     MenuItem { objectName: "menuShareSong"; text: "Share song…"; onTriggered: root.actionRequested("share") }

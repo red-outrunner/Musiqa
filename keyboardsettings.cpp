@@ -7,6 +7,7 @@ const Command commands[] = {
     {"playPause", "Play / pause", "Space"}, {"next", "Next song", "Ctrl+Right"},
     {"previous", "Previous song", "Ctrl+Left"}, {"seekForward", "Seek forward", "Right"},
     {"seekBackward", "Seek backward", "Left"}, {"search", "Search", "Ctrl+F"},
+    {"palette", "Command palette", "Ctrl+K"},
     {"addFiles", "Open audio files", "Ctrl+O"},
     {"undo", "Undo queue or playlist edit", "Ctrl+Z"},
     {"settings", "Settings", "Ctrl+,"}, {"quit", "Quit Musica", "Ctrl+Q"},
@@ -22,9 +23,9 @@ QVariantMap DisplaySettings::shortcuts() const
 {
     QVariantMap result;
     for (const auto &command : commands) result[command.id] = m_shortcuts.value(command.id, command.sequence);
-    if (!m_shortcuts.contains("undo")) {
-        for (auto it = result.cbegin(); it != result.cend(); ++it)
-            if (it.key() != "undo" && it.value().toString() == "Ctrl+Z") { result["undo"] = QString(); break; }
+    // A user shortcut saved before the command was added takes precedence.
+    for (const auto &id : {QStringLiteral("undo"), QStringLiteral("palette")}) {
+        if (!m_shortcuts.contains(id) && m_shortcuts.values().contains(result.value(id))) result[id] = QString();
     }
     return result;
 }

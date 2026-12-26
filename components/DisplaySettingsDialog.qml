@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import MusicPlayer 1.0
+import "QuickSettings.js" as Quick
 
 Dialog {
     id: root
@@ -17,7 +18,10 @@ Dialog {
     padding: Theme.gap(20)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Rectangle { color: Theme.surface; radius: Theme.dp(12); border.color: Theme.border }
-    readonly property var sectionNames: ["Appearance", "Playback", "Laptop and performance", "Audio output", "Equalizer", "Artist credits", "Display and layout", "Artwork cache", "Keyboard shortcuts", "Library tools", "About"]
+    readonly property var sectionNames: Quick.sections
+    readonly property var pins: Array.from(Theme.preferences.pinnedSettings)
+    readonly property var pinnedItems: controller && pins.length
+        ? Quick.items(controller, Theme.preferences).filter(item => pins.includes(item.id)) : []
     function goToSection(name) { scrollToSection(sectionNames.indexOf(name)); }
     function scrollToSection(index) {
         if (index < 0 || index >= sectionNames.length) return;
@@ -32,20 +36,53 @@ Dialog {
     }
     header: ColumnLayout {
         spacing: Theme.gap(10)
-        Label {
-            text: root.title; color: Theme.text
-            font: Qt.font({family: Theme.preferences.fontFamily, pointSize: Theme.pointSize, bold: true})
+        RowLayout {
+            Layout.fillWidth: true
             Layout.topMargin: root.padding; Layout.leftMargin: root.padding; Layout.rightMargin: root.padding
+            Label {
+                Layout.fillWidth: true
+                text: root.title; color: Theme.text
+                font: Qt.font({family: Theme.preferences.fontFamily, pointSize: Theme.pointSize, bold: true})
+            }
+            ComboBox {
+                id: pinnedBox
+                objectName: "pinnedSettings"
+                visible: root.pinnedItems.length > 0
+                Layout.maximumWidth: root.width * 0.53
+                font: Theme.controlFont
+                displayText: "Pinned (" + root.pinnedItems.length + ")"
+                Accessible.name: "Pinned settings"
+                model: root.pinnedItems.map(item => item.name + (item.hint === "Settings" ? "" : " · " + item.hint))
+                onActivated: index => {
+                    const item = root.pinnedItems[index];
+                    if (item.hint === "Settings") root.goToSection(item.name);
+                    else item.run();
+                }
+            }
+            IconButton {
+                visible: !!root.controller
+                symbol: "search"; label: "Find and pin settings  " + Theme.preferences.shortcuts.palette
+                onClicked: { root.close(); root.controller.openCommands(); }
+            }
         }
-        ComboBox {
-            id: settingsSections
-            objectName: "settingsSectionSelector"
+        RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: root.padding; Layout.rightMargin: root.padding
-            model: root.sectionNames
-            font: Theme.controlFont
-            Accessible.name: "Settings section"
-            onActivated: function(index) { root.scrollToSection(index); }
+            ComboBox {
+                id: settingsSections
+                objectName: "settingsSectionSelector"
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+                model: root.sectionNames
+                font: Theme.controlFont
+                Accessible.name: "Settings section"
+                onActivated: index => root.scrollToSection(index)
+            }
+            IconButton {
+                objectName: "pinSettingsSection"
+                symbol: "pin"; checked: root.pins.includes(settingsSections.currentText)
+                label: (checked ? "Unpin " : "Pin ") + settingsSections.currentText
+                onClicked: Quick.toggle(Theme.preferences, settingsSections.currentText)
+            }
         }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
     }
@@ -79,7 +116,7 @@ Dialog {
                 onToggled: Theme.preferences.artworkColors = checked
                 font: Theme.controlFont
             }
-            AppearanceControls { Layout.fillWidth: true }
+            AppearanceControls { Layout.fillWidth: true; track: root.controller ? root.controller.currentTrack : null }
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
             Label { id: playbackSection; text: "Playback"; color: Theme.text; font: Qt.font({family: Theme.preferences.fontFamily, pointSize: Theme.pointSize, bold: true}) }
             CheckBox {
@@ -113,8 +150,28 @@ Dialog {
             }
             Text { text: "The seek step applies to your forward/backward shortcuts. Change the keys in Keyboard shortcuts below. Text fields and other sliders keep their arrow-key behavior."; color: Theme.secondary; wrapMode: Text.WordWrap; font: Theme.controlFont; Layout.fillWidth: true }
             CheckBox {
+                objectName: "resumeLongTracksCheck"
+                text: "Resume tracks 10 minutes or longer"
+                checked: !!root.controller && root.controller.playbackBackend.tools.resumeLongTracks
+                onToggled: root.controller.playbackBackend.tools.resumeLongTracks = checked
+                font: Theme.controlFont; Layout.fillWidth: true
+                contentItem: Text { text: parent.text; font: parent.font; color: Theme.text; wrapMode: Text.WordWrap; leftPadding: parent.indicator.width + parent.spacing; verticalAlignment: Text.AlignVCenter }
+            }
+            CheckBox {
+                objectName: "skipSilenceCheck"
+                text: "Skip silence at the beginning and end of tracks"
+                checked: !!root.controller && root.controller.playbackBackend.tools.skipSilence
+                onToggled: root.controller.playbackBackend.tools.skipSilence = checked
+                font: Theme.controlFont; Layout.fillWidth: true
+                contentItem: Text { text: parent.text; font: parent.font; color: Theme.text; wrapMode: Text.WordWrap; leftPadding: parent.indicator.width + parent.spacing; verticalAlignment: Text.AlignVCenter }
+            }
+            Text {
+                text: "Skips up to 12 seconds at each edge. Quiet sections inside a mix stay intact."
+                color: Theme.muted; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
+            CheckBox {
                 objectName: "avoidRecentShuffleCheckBox"
-                text: "Prefer songs not played recently when shuffling"
+                text: "Smart shuffle"
                 checked: Theme.preferences.avoidRecentShuffle
                 onToggled: Theme.preferences.avoidRecentShuffle = checked
                 font: Theme.controlFont; Layout.fillWidth: true
@@ -126,13 +183,13 @@ Dialog {
                 SpinBox { objectName: "shuffleRecentDaysBox"; from: 1; to: 90; value: Theme.preferences.shuffleRecentDays; onValueModified: Theme.preferences.shuffleRecentDays = value; enabled: Theme.preferences.avoidRecentShuffle; font: Theme.controlFont }
                 Label { text: "days"; color: Theme.secondary; font: Theme.controlFont }
             }
-            Text { text: "Recently heard songs move toward the end; every queued song remains available. Uses saved listening history, with no audio analysis."; color: Theme.muted; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            Text { text: "Space out artists and albums, and play recently heard songs last. Applies the next time you shuffle."; color: Theme.muted; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             DesktopSettings {
                 id: desktopSection; controller: root.controller
                 monitoring: root.visible && y + height > settingsScroll.contentItem.contentY
                     && y < settingsScroll.contentItem.contentY + settingsScroll.contentItem.height
             }
-            Loader { id: audioOutputSection; Layout.fillWidth: true; active: !!root.controller; sourceComponent: AudioOutputSettings { player: root.controller.playbackBackend } }
+            Loader { id: audioOutputSection; Layout.fillWidth: true; active: !!root.controller; sourceComponent: AudioOutputSettings { player: root.controller.playbackBackend; controller: root.controller } }
             Loader { id: equalizerSection; Layout.fillWidth: true; active: !!root.controller; sourceComponent: EqualizerSettings { player: root.controller.playbackBackend } }
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
             Label { id: artistSection; text: "Library · artist credits"; color: Theme.text; font: Qt.font({family: Theme.preferences.fontFamily, pointSize: Theme.pointSize, bold: true}) }
@@ -255,6 +312,9 @@ Dialog {
             ActionButton { objectName: "playlistMigrationSettingsButton"; visible: !!root.controller; text: "Import from another player…"; primary: false; Layout.fillWidth: true; onClicked: { root.close(); root.controller.openPlaylistMigration(); } }
             ActionButton { objectName: "repairMovedFilesSettingsButton"; visible: !!root.controller; text: "Repair moved files…"; primary: false; Layout.fillWidth: true; onClicked: { root.close(); root.controller.openLibraryTools("repair"); } }
             ActionButton { objectName: "backupRestoreSettingsButton"; visible: !!root.controller; text: "Backup and restore…"; primary: false; Layout.fillWidth: true; onClicked: { root.close(); root.controller.openLibraryTools("backup"); } }
+            ActionButton { objectName: "openWorkspaceSettings"; visible: !!root.controller; text: "Discover, tags and playlist folders…"; primary: false; Layout.fillWidth: true; onClicked: { root.close(); root.controller.openWorkspace(); } }
+            ActionButton { visible: !!root.controller; text: "Libraries and automatic backups…"; primary: false; Layout.fillWidth: true; onClicked: { root.close(); root.controller.openWorkspace("Libraries & backups"); } }
+            ActionButton { visible: !!root.controller; text: "Recently deleted…"; primary: false; Layout.fillWidth: true; onClicked: { root.close(); root.controller.openWorkspace("Recently deleted"); } }
             ActionButton { objectName: "duplicateFinderSettingsButton"; visible: !!root.controller; text: "Find duplicate files…"; primary: false; Layout.fillWidth: true; onClicked: { root.close(); root.controller.openLibraryTools("duplicates"); } }
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
             ActionButton {

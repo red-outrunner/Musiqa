@@ -9,6 +9,56 @@ Dialog {
     font: Theme.controlFont
     required property var library
     property string fileUrl: ""
+    property var suggestions: ({})
+    readonly property var studio: library.studio
+    onClosed: studio.cancelArtwork()
+    Connections {
+        target: root.studio
+        function onArtworkReady(image) {
+            if (root.visible) { root.coverFile = image; root.coverAction = "replace"; }
+        }
+    }
+    Dialog {
+        id: preview
+        objectName: "correctionPreview"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(Theme.dp(530), parent.width - Theme.gap(30))
+        height: Math.min(implicitHeight, parent.height - Theme.gap(30))
+        modal: true; title: "Review suggested changes"; font: Theme.controlFont
+        standardButtons: Object.keys(root.suggestions).length ? Dialog.Apply | Dialog.Cancel : Dialog.Close
+        background: Rectangle { color: Theme.surface; radius: Theme.dp(12); border.color: Theme.border }
+        contentItem: ScrollView {
+            id: changes
+            contentWidth: availableWidth; clip: true
+            implicitHeight: previewRows.implicitHeight
+            ColumnLayout {
+                id: previewRows
+                width: changes.availableWidth; spacing: Theme.gap(12)
+                Text {
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.secondary; font: Theme.controlFont
+                    text: Object.keys(root.suggestions).length ? "Based on the filename, existing tags and library. Apply to the editor, then choose Save to file." : "No automatic changes found."
+                }
+                Repeater {
+                    model: Object.keys(root.suggestions)
+                    delegate: Text {
+                        required property string modelData
+                        Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText
+                        color: Theme.text; font: Theme.controlFont
+                        text: modelData + "   ·   " + (root.draft[modelData] || "Empty") + "  →  " + root.suggestions[modelData]
+                    }
+                }
+            }
+        }
+        onApplied: {
+            for (let i = 0; i < fieldRows.count; ++i) {
+                const row = fieldRows.itemAt(i);
+                const value = root.suggestions[row.modelData.key];
+                if (value !== undefined) row.updateText(value);
+            }
+            close();
+        }
+    }
     property var initial: ({})
     property var draft: ({})
     property bool ready: false
@@ -68,7 +118,7 @@ Dialog {
     }
     contentItem: ColumnLayout {
         spacing: Theme.gap(12)
-        Text { text: "Save tags and artwork inside the audio file. They travel with the song to other machines and players. All editing is offline."; color: Theme.secondary; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12); wrapMode: Text.WordWrap; Layout.fillWidth: true }
+        Text { text: "Save tags and artwork inside the audio file. They travel with the song to other machines and players. Online cover search is optional."; color: Theme.secondary; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12); wrapMode: Text.WordWrap; Layout.fillWidth: true }
         RowLayout {
             visible: root.busy
             BusyIndicator { running: root.busy; Layout.preferredWidth: Theme.dp(24); Layout.preferredHeight: Theme.dp(24) }
@@ -100,6 +150,24 @@ Dialog {
                 }
                 Text { text: root.coverAction === "replace" ? "New embedded front cover" : root.coverAction === "remove" ? "Embedded artwork will be removed" : root.initial.embeddedCover ? "Current embedded cover" : "No embedded cover"; color: Theme.muted; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(10); wrapMode: Text.WordWrap; Layout.fillWidth: true }
                 ActionButton { objectName: "chooseMetadataCoverButton"; text: "Choose image…"; symbol: "folder"; primary: false; Layout.fillWidth: true; onClicked: chooseCover.open() }
+                Button {
+                    objectName: "lookupArtwork"; Layout.fillWidth: true; font: Theme.controlFont
+                    text: root.studio.searching ? "Cancel search" : "Find online…"
+                    onClicked: {
+                        if (root.studio.searching) root.studio.cancelArtwork();
+                        else {
+                            const current = root.initial.libraryTrack || {};
+                            root.studio.searchArtwork(root.draft.albumArtist || root.draft.artist || current.artist || "",
+                                                     root.draft.album || current.album || "", root.initial.releaseGroupId || "");
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap
+                    text: root.studio.artworkStatus || (root.initial.releaseGroupId
+                        ? "Find online uses the embedded MusicBrainz release group ID to request a cover from Cover Art Archive."
+                        : "Find online sends the artist and album to MusicBrainz and requests an image from Cover Art Archive.")
+                }
                 ActionButton { objectName: "removeMetadataCoverButton"; text: "Remove artwork"; symbol: "close"; primary: false; Layout.fillWidth: true; enabled: root.initial.embeddedCover || root.coverAction === "replace"; onClicked: { root.coverAction = "remove"; root.coverFile = ""; } }
                 Button { text: "Keep original artwork"; flat: true; enabled: root.coverAction !== "keep"; onClicked: { root.coverAction = "keep"; root.coverFile = ""; } }
                 Text { text: "JPEG or PNG · up to 20 MB\nArtwork is embedded at its original resolution."; color: Theme.muted; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(10); wrapMode: Text.WordWrap; Layout.fillWidth: true }
@@ -116,7 +184,12 @@ Dialog {
                 ColumnLayout {
                     width: formScroll.availableWidth - 12
                     spacing: Theme.gap(12)
+                    ActionButton {
+                        objectName: "suggestCorrections"; text: "Suggest corrections…"; primary: false
+                        onClicked: { root.suggestions = root.studio.corrections(root.fileUrl, root.draft); preview.open(); }
+                    }
                     Repeater {
+                        id: fieldRows
                         model: [
                             {key: "title", label: "Title"}, {key: "artist", label: "Artist"}, {key: "album", label: "Album"},
                             {key: "albumArtist", label: "Album artist / collective"}, {key: "genre", label: "Genre"},
@@ -129,7 +202,9 @@ Dialog {
                             Layout.fillWidth: true
                             spacing: Theme.gap(4)
                             Text { text: parent.modelData.label; color: Theme.muted; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(11)}
+                            function updateText(value) { editor.text = value; }
                             MetadataTextField {
+                                id: editor
                                 objectName: "metadata_" + modelData.key
                                 library: root.library
                                 metadataKey: modelData.key

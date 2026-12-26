@@ -6,6 +6,7 @@ import QtMultimedia
 import MusicPlayer 1.0
 import "components"
 import "components/TimeFormat.js" as TimeFormat
+import "components/SmartShuffle.js" as SmartShuffle
 
 ApplicationWindow {
     id: win
@@ -118,6 +119,16 @@ ApplicationWindow {
     property int queueSerial: 0
     readonly property int queueCount: queueItems.length
     readonly property int currentQueueIndex: queueItems.findIndex(item => item.id === currentQueueId)
+    property bool showRemaining: false
+    property bool focusListening: false
+    onFocusListeningChanged: {
+        if (focusListening) {
+            toastMessage = "";
+            queueOpen = false;
+            nowPlayingOpen = true;
+            focusPlayer.forceActiveFocus();
+        } else if (nowPlayingOpen && nowPlayingLoader.item) nowPlayingLoader.item.focusPlayback();
+    }
     property bool nowPlayingOpen: false
     property bool fullscreenNowPlaying: false
     property int fullscreenReturnVisibility: Window.Windowed
@@ -245,6 +256,16 @@ ApplicationWindow {
     }
     function openSmartEditor(details) { smartEditor.details = details || {}; smartEditor.open(); }
     function openLibraryTools(page) { libraryTools.begin(page || "repair"); }
+    function openWorkspace(page, kind, track, urls) {
+        queueOpen = false;
+        workspace.details = {page: page || "Discover", kind: kind || "daily", track: track || null, urls: urls || null};
+        workspace.open();
+    }
+    function editSong(track) { metadataEditor.begin(track.fileUrl); }
+    function saveMix(name, tracks) {
+        queuePlaylistPanel.details = {name: name, urls: tracks.map(song => song.fileUrl)};
+        queuePlaylistPanel.open();
+    }
     function openPlaylistMigration() { playlistMigrationPanel.open(); }
     function openLyrics(track) {
         if (!track && !currentTrack) return;
@@ -403,6 +424,7 @@ ApplicationWindow {
     function openCollection(page, group) { visitPage(page, group); }
     function goBack() {
         if (queueOpen) { queueOpen = false; return; }
+        if (focusListening) { focusListening = false; return; }
         if (nowPlayingOpen) { closeNowPlaying(); return; }
         if (!navigationHistory.length) return;
         const previous = navigationHistory[navigationHistory.length - 1];
@@ -553,7 +575,7 @@ ApplicationWindow {
         const track = library.trackForUrl(url);
         return track.fileUrl ? track : null;
     }
-    function shuffled(urls) {
+    function shuffled(urls, first, tracks) {
         const result = urls.slice();
         for (let i = result.length - 1; i > 0; --i) {
             const j = Math.floor(Math.random() * (i + 1));
@@ -563,7 +585,13 @@ ApplicationWindow {
         }
         if (Theme.preferences.avoidRecentShuffle) {
             const recent = new Set(library.recentlyPlayedUrls(Theme.preferences.shuffleRecentDays));
-            return result.filter(entry => !recent.has(entry.fileUrl)).concat(result.filter(entry => recent.has(entry.fileUrl)));
+            const metadata = new Map();
+            if (tracks) for (const track of tracks) metadata.set(track.fileUrl, track);
+            return SmartShuffle.arrange(result, first, recent, url => metadata.get(url) || trackForUrl(url));
+        }
+        if (first) {
+            const index = result.findIndex(item => item.id === first);
+            if (index > 0) result.unshift(result.splice(index, 1)[0]);
         }
         return result;
     }
@@ -595,14 +623,17 @@ ApplicationWindow {
             showToast("This song is no longer in your library.");
             return;
         }
-        const blended = crossfadeOnSkip === true && player.crossfadeOnSkip && player.crossfadeEnabled
+        const resume = entry.fileUrl !== currentUrl ? player.tools.resumePosition(entry.fileUrl, track.duration || 0) : 0;
+        const blended = !resume && crossfadeOnSkip === true && player.crossfadeOnSkip && player.crossfadeEnabled
                         && player.crossfadeSeconds > 0 && player.crossfadeToEntry(id, entry.fileUrl, track);
         currentQueueId = id;
         restorePosition = -1;
         selectedTrack = track;
         currentUrl = entry.fileUrl;
-        if (!blended)
-            player.playEntry(id, entry.fileUrl, track);
+        if (!blended) {
+            player.playEntry(id, entry.fileUrl, Object.assign({}, playbackInfo(track), {resumeMs: resume}));
+            if (resume) showToast("Resumed at " + formatTime(resume) + ". Press Previous to restart.");
+        }
         // Stage the next entry now. The playback worker schedules decoding.
         prepareTimer.stop();
         prepareNextTrack();
@@ -619,18 +650,15 @@ ApplicationWindow {
         if (activePage === "Listening dashboard") return track ? track.title : "Listening history";
         return activePage;
     }
-    function startPlayback(track, tracks, name, shuffle) {
+    function startPlayback(track, tracks, name, shuffle, pickFirst) {
         if (!track || !tracks || !tracks.length || !tracks.some(item => item.fileUrl === track.fileUrl)) return false;
         if (!sessionRestored) restoreSession();
         // Save the outgoing queue before changing its shuffle state or order.
         persistSession();
         const source = tracks.map(item => newQueueItem(item.fileUrl));
-        const selected = source.find(item => item.fileUrl === track.fileUrl);
-        let items = shuffle ? shuffled(source) : source.slice();
-        if (shuffle) {
-            items = items.filter(item => item.id !== selected.id);
-            items.unshift(selected);
-        }
+        const chosen = source.find(item => item.fileUrl === track.fileUrl);
+        const items = shuffle ? shuffled(source, pickFirst ? "" : chosen.id, tracks) : source.slice();
+        const selected = shuffle ? items[0] : chosen;
         const id = library.startPlaybackQueue(name || track.title || "Queue", {queue: items, source: source,
             currentId: selected.id, position: 0, shuffle: !!shuffle, repeat: repeatMode, serial: queueSerial, muted: muted});
         if (!id) return false;
@@ -688,7 +716,7 @@ ApplicationWindow {
         if (action === "play" || action === "shuffle") {
             const shuffle = action === "shuffle";
             const name = (collectionName || "Selected songs") + (collectionName ? " · Selection" : "");
-            if (startPlayback(shuffle ? shuffled(tracks)[0] : tracks[0], tracks, name, shuffle)) deselectSongs(urls);
+            if (startPlayback(tracks[0], tracks, name, shuffle, true)) deselectSongs(urls);
         } else if (action === "queue" || action === "next") {
             enqueueTracks(tracks, action === "next");
             deselectSongs(urls);
@@ -829,7 +857,9 @@ ApplicationWindow {
             library.revealTrack(track.fileUrl);
         else if (action === "share") sharing.prepareSong(track);
         else if (action === "screenshot") shareNowPlayingScreenshot();
-        else if (action === "editMetadata") metadataEditor.begin(track.fileUrl);
+        else if (action === "editMetadata") editSong(track);
+        else if (action === "tags") openWorkspace("Custom tags", "", track, [track.fileUrl]);
+        else if (action === "radio") openWorkspace("Discover", "radio", track);
         else if (action === "bookmarks") openTrackBookmarks(track);
         else if (action === "lyrics") openLyrics(track);
         else if (action === "trash") {
@@ -841,8 +871,7 @@ ApplicationWindow {
         if (visibleTracks.count === 0)
             return;
         const tracks = visibleTracks.entries();
-        const first = shuffle ? shuffled(tracks)[0] : tracks[0];
-        startPlayback(first, tracks, playbackContextName(first), shuffle);
+        startPlayback(tracks[0], tracks, playbackContextName(tracks[0]), shuffle, true);
     }
     function togglePlayback() {
         if (isPlaying)
@@ -867,8 +896,11 @@ ApplicationWindow {
         }
         let index = currentQueueIndex + 1;
         if (index >= queueUrls.length) {
-            if (automatic && repeatMode === 0)
+            if (automatic && repeatMode === 0) {
+                if (library.studio.smartQueue && !shuttingDown && !focusListening && uiActive)
+                    openWorkspace("Discover", "queue", currentTrack);
                 return;
+            }
             index = 0;
         }
         playQueueEntry(queueItems[index].id, !automatic);
@@ -1031,14 +1063,19 @@ ApplicationWindow {
         win.hide();
         Qt.quit();
     }
+    function openAudioFiles() { openMusicDialog.open(); }
+    function openSleepTimer() { sleepPopup.open(); }
+    function openCommands() { queueOpen = false; commandPanel.open(); }
+    function openSettingsSection(name) {
+        displayDialog.open();
+        displayDialog.item.goToSection(name);
+    }
     function openDisplaySettings() {
         displayDialog.open();
     }
     function openSongColumnSettings() { columnSettings.open(); }
-    function openAudioSettings() {
-        displayDialog.open();
-        displayDialog.item.goToSection("Audio output");
-    }
+    function openMixControls() { mixPanel.open(); }
+    function openAudioSettings() { openSettingsSection("Audio output"); }
     function restoreMainPlayer() {
         if (fullscreenNowPlaying) win.showFullScreen();
         else if (win.visibility === Window.Minimized || win.visibility === Window.Hidden) {
@@ -1067,6 +1104,13 @@ ApplicationWindow {
         function onReplayGainChanged() { prepareTimer.restart(); }
     }
     Connections {
+        target: player.tools
+        function onVolumeRequested(value) { library.volume = value; }
+        function onPreferencesChanged() { prepareTimer.restart(); }
+        function onProcessingChanged() { prepareTimer.restart(); }
+        function onLoopChanged() { prepareTimer.restart(); }
+    }
+    Connections {
         target: player.waveform
         function onFailed() { win.showToast("Couldn’t build the full waveform. Playback can continue.") }
     }
@@ -1081,7 +1125,9 @@ ApplicationWindow {
         let index = repeatMode === 2 ? currentQueueIndex : currentQueueIndex + 1;
         if (index >= queueItems.length) index = repeatMode === 1 ? 0 : -1;
         const next = index >= 0 ? queueItems[index] : null;
-        player.prepareNext(next ? next.id : "", next ? next.fileUrl : "", next ? playbackInfo(library.trackForUrl(next.fileUrl)) : {});
+        const info = next ? playbackInfo(library.trackForUrl(next.fileUrl)) : {};
+        const resume = next && next.fileUrl !== currentUrl ? player.tools.resumePosition(next.fileUrl, info.duration || 0) : 0;
+        player.prepareNext(next ? next.id : "", next ? next.fileUrl : "", Object.assign({}, info, {resumeMs: resume}));
     }
     onClosing: function(event) { event.accepted = true; quitPlayer(); }
     onVisibilityChanged: function(visibility) {
@@ -1130,19 +1176,18 @@ ApplicationWindow {
             if (searchResultsLoader.item) searchResultsLoader.item.resetScroll();
         } else restorePageScroll({});
     }
-    onNowPlayingOpenChanged: if (!nowPlayingOpen) leaveFullscreenNowPlaying()
+    onNowPlayingOpenChanged: if (!nowPlayingOpen) {
+        focusListening = false;
+        coverClickTimeout.stop();
+        leaveFullscreenNowPlaying();
+    }
     onCurrentTrackChanged: Theme.preferences.setArtwork(currentTrack && currentTrack.artwork ? currentTrack.artwork : "")
     onShuffleEnabledChanged: {
         sessionSave.restart();
         if (restoringSession || !queueSource.length)
             return;
         const before = queueEditSnapshot(); before.shuffle = !shuffleEnabled;
-        let items = shuffleEnabled ? shuffled(queueSource) : queueSource.slice();
-        const current = items.find(item => item.id === currentQueueId);
-        if (shuffleEnabled && current) {
-            items = items.filter(item => item.id !== currentQueueId);
-            items.unshift(current);
-        }
+        const items = shuffleEnabled ? shuffled(queueSource, currentQueueId, null) : queueSource.slice();
         queueItems = items;
         rememberQueueEdit("Change shuffle order", before);
     }
@@ -1287,7 +1332,7 @@ ApplicationWindow {
             else if (action === "reveal" && tracks.length) library.revealTrack(tracks[0].fileUrl);
             else if ((action === "play" || action === "shuffle") && tracks.length) {
                 const shuffle = action === "shuffle";
-                win.startPlayback(shuffle ? win.shuffled(tracks)[0] : tracks[0], tracks, group.name, shuffle);
+                win.startPlayback(tracks[0], tracks, group.name, shuffle, true);
             } else win.handleBatchAction(action, tracks);
         }
     }
@@ -1327,6 +1372,20 @@ ApplicationWindow {
             followCurrentSong: lyricsPanel.details.followCurrentSong !== false
             onSeekRequested: function(track, position) { win.playBookmark(track || win.currentTrack, position); }
         }
+    }
+    Timer {
+        id: dailyBackup
+        interval: library.studio.automaticBackup ? 60000 : 0
+        running: library.studio.automaticBackup && win.sessionRestored && !win.shuttingDown
+        repeat: true
+        onTriggered: {
+            if (!library.studio.backupDue() || library.maintenance.busy) return;
+            if (!library.studio.backup(win.prepareLibraryBackup())) win.showToast(library.studio.message);
+        }
+    }
+    LazyPanel {
+        id: workspace
+        sourceComponent: LibraryWorkspace { parent: Overlay.overlay; controller: win }
     }
     LazyPanel {
         id: libraryTools
@@ -1538,6 +1597,7 @@ ApplicationWindow {
         sourceComponent: SongInfoDialog {
         id: infoDialogContent
         objectName: "songInfoDialog"
+        tools: player.tools
         parent: Overlay.overlay
         onArtistChosen: function(credit) { infoDialog.close(); win.openArtistCredit(credit); }
     }
@@ -1580,6 +1640,10 @@ ApplicationWindow {
             win.showToast("Metadata saved to " + count + (count === 1 ? " audio file." : " audio files."));
         }
     }
+    }
+    LazyPanel {
+        id: mixPanel
+        sourceComponent: MixControls { parent: Overlay.overlay; player: win.playbackBackend }
     }
     PlaybackOptions {
         id: playbackOptions
@@ -1663,6 +1727,7 @@ ApplicationWindow {
         id: player
         objectName: "player"
         entryId: win.currentQueueId
+        Component.onCompleted: tools.activateProfile()
         audioOutput.volume: library.volume
         audioOutput.muted: win.muted
         economyMode: Theme.preferences.batterySaverActive
@@ -1729,6 +1794,15 @@ ApplicationWindow {
         defaultSuffix: "m3u8"
         nameFilters: ["M3U8 playlist (*.m3u8)", "M3U playlist (*.m3u)"]
         onAccepted: { if (library.exportPlaylist(playlistMenu.playlist.id, selectedFile)) win.showToast("Playlist exported."); }
+    }
+    LazyPanel {
+        id: commandPanel
+        sourceComponent: CommandPalette { controller: win; parent: Overlay.overlay }
+    }
+    Shortcut {
+        sequence: Theme.preferences.shortcuts.palette
+        enabled: !Theme.preferences.capturingShortcut && !win.queueOpen
+        onActivated: win.openCommands()
     }
     LazyPanel {
         id: displayDialog
@@ -1811,7 +1885,8 @@ ApplicationWindow {
         sequence: "Escape"
         enabled: !win.queueOpen && !Theme.preferences.capturingShortcut
         onActivated: {
-            if (win.fullscreenNowPlaying) win.leaveFullscreenNowPlaying();
+            if (win.focusListening) win.focusListening = false;
+            else if (win.fullscreenNowPlaying) win.leaveFullscreenNowPlaying();
             else if (win.nowPlayingOpen) win.closeNowPlaying();
             else win.clearSearch();
         }
@@ -1920,7 +1995,8 @@ ApplicationWindow {
                     {
                         page: "Listening dashboard",
                         icon: "played"
-                    }
+                    },
+                    { page: "Discover", icon: "smart" }
                 ]
                 delegate: KeyboardButton {
                     id: navButton
@@ -1932,7 +2008,7 @@ ApplicationWindow {
                 ToolTip.visible: hovered && win.sidebarCompact
                 ToolTip.text: Accessible.name
                     Accessible.name: modelData.page
-                    onClicked: win.navigate(modelData.page)
+                    onClicked: modelData.page === "Discover" ? win.openWorkspace() : win.navigate(modelData.page)
                     background: Rectangle {
                         radius: Theme.dp(7)
                         color: win.activePage === navButton.modelData.page ? Theme.selected : navButton.hovered ? Theme.hover : "transparent"
@@ -2471,6 +2547,12 @@ ApplicationWindow {
                         onClicked: albumEditor.start(win.collectionKind === "album" && win.collectionName ? win.collectionId : "")
                     }
                     ActionButton {
+                        objectName: "playlistFoldersButton"
+                        visible: win.activePage === "Playlists" && !win.narrowLayout
+                        symbol: "folder"; text: "Folders"; primary: false
+                        onClicked: win.openWorkspace("Playlist folders")
+                    }
+                    ActionButton {
                         objectName: "importPlaylistButton"
                         visible: win.activePage === "Playlists"
                         symbol: "folder"
@@ -2515,6 +2597,8 @@ ApplicationWindow {
                     statistics: win.uiActive && !win.nowPlayingOpen ? library.dashboard : frozenStatistics
                     onStatisticsChanged: if (win.uiActive && !win.nowPlayingOpen) frozenStatistics = statistics
                     onPlayTrack: function(track) { win.playTrack(track, [track]); }
+                    onQueueTrack: track => win.enqueueTrack(track, false)
+                    controller: win
                     onOpenArtist: function(artist) { win.openCollection("Artists", {id: artist.id, name: artist.name, subtitle: ""}); }
                 }
                 }
@@ -3171,9 +3255,11 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                                 onClicked: function (mouse) {
-                                    if (mouse.button === Qt.RightButton)
+                                    if (mouse.button === Qt.MiddleButton)
+                                        win.enqueueTrack(songRow.track, false);
+                                    else if (mouse.button === Qt.RightButton)
                                         win.openTrackMenu(songRow.track, rowMoreButton);
                                     else if (mouse.modifiers & Qt.ControlModifier)
                                         win.toggleSelection(songRow.track.fileUrl);
@@ -3247,6 +3333,7 @@ ApplicationWindow {
                                     albumName: Theme.coverName(songRow.track)
                                     artwork: songRow.track.artwork
                                     artStyle: songRow.track.artStyle
+                                    MixProgress { objectName: "songProgress" + songRow.index; controller: win; track: songRow.track }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -3385,8 +3472,8 @@ ApplicationWindow {
         z: 2
         opacity: win.nowPlayingOpen ? 1 : 0
         active: win.nowPlayingOpen || opacity > 0
-        visible: active
-        enabled: win.nowPlayingOpen
+        visible: active && !win.focusListening
+        enabled: win.nowPlayingOpen && !win.focusListening
         Behavior on opacity {
             enabled: !Theme.preferences.reduceEffects
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
@@ -3403,6 +3490,11 @@ ApplicationWindow {
         objectName: "nowPlayingPane"
         anchors.fill: parent
         waveform: player.waveformEnabled ? player.waveform : null
+        tools: player.tools
+        onMixRequested: win.openMixControls()
+        remaining: win.showRemaining
+        onTimeRequested: win.showRemaining = !win.showRemaining
+        onFocusRequested: win.focusListening = true
         fullscreen: win.fullscreenNowPlaying
         queueOpen: win.queueOpen
         onShareSongRequested: if (win.currentTrack) sharing.prepareSong(win.currentTrack)
@@ -3476,6 +3568,7 @@ ApplicationWindow {
                     palette.window: Theme.raised; palette.windowText: Theme.text; palette.text: Theme.text; palette.highlight: Theme.accent
                     MenuItem { text: "Play selected"; onTriggered: win.handleBatchAction("play", win.selectedSongs()) }
                     MenuItem { text: "Play next"; onTriggered: win.handleBatchAction("next", win.selectedSongs()) }
+                    MenuItem { text: "Custom tags…"; onTriggered: win.openWorkspace("Custom tags", "", null, win.selectedUrls) }
                     MenuItem { text: "Add to queue"; onTriggered: win.handleBatchAction("queue", win.selectedSongs()) }
                     MenuItem { text: "Add to playlist…"; onTriggered: win.handleBatchAction("playlist", win.selectedSongs()) }
                     MenuItem { text: "Add to favorites"; onTriggered: win.handleBatchAction("favorite", win.selectedSongs()) }
@@ -3487,8 +3580,30 @@ ApplicationWindow {
             }
         }
     }
+    Loader {
+        id: focusPlayer
+        active: win.focusListening
+        z: 5
+        anchors.fill: parent
+        sourceComponent: FocusPlayer { controller: win; objectName: "focusPlayer" }
+    }
+    // Opening Now Playing hides the footer on the first click. Keep the
+    // original cover hit area alive only during the double-click interval.
+    Timer { id: coverClickTimeout; interval: Qt.styleHints.mouseDoubleClickInterval }
+    MouseArea {
+        id: secondCoverClick
+        z: 6
+        visible: coverClickTimeout.running && win.nowPlayingOpen
+        onClicked: { coverClickTimeout.stop(); win.toggleFullscreenNowPlaying(); }
+    }
     PlayerBar {
         id: playerBar
+        onCoverOpened: button => {
+            const point = button.mapToItem(win.contentItem, 0, 0);
+            secondCoverClick.x = point.x; secondCoverClick.y = point.y;
+            secondCoverClick.width = button.width; secondCoverClick.height = button.height;
+            coverClickTimeout.restart();
+        }
         objectName: "playerBar"
         enabled: !win.nowPlayingOpen
         visible: !win.nowPlayingOpen
@@ -3542,6 +3657,11 @@ ApplicationWindow {
     }
     Popup {
         id: queuePopup
+        Shortcut {
+            sequence: Theme.preferences.shortcuts.palette
+            enabled: win.queueOpen && !Theme.preferences.capturingShortcut
+            onActivated: win.openCommands()
+        }
         objectName: "queuePopup"
         modal: true
         dim: false
@@ -3719,6 +3839,7 @@ ApplicationWindow {
                     : (win.queueSearch.trim() ? queueEntries.count + (queueEntries.count === 1 ? " match · " : " matches · ") : "") + win.queueCount + " queued"
                 color: Theme.muted; font: Theme.controlFont; Layout.fillWidth: true
             }
+            QueueTime { objectName: "queueTime"; controller: win; visible: win.queueCount > 0 }
             ListView {
                 id: queueList
                 objectName: "queueList"
@@ -3753,6 +3874,7 @@ ApplicationWindow {
                     width: ListView.view.width
                     height: Theme.rowHeight(54)
                     onClicked: win.playQueueItem(entryId)
+                    TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: win.enqueueTrack(queuedTrack.track, false) }
                     DropArea {
                         id: queueDrop
                         enabled: !win.queueSearch.trim()
@@ -3792,6 +3914,7 @@ ApplicationWindow {
                         CoverArt {
                             Layout.preferredWidth: Theme.dp(34)
                             Layout.preferredHeight: Theme.dp(34)
+                            MixProgress { controller: win; track: queuedTrack.track }
                             albumName: Theme.coverName(queuedTrack.track)
                             artwork: queuedTrack.track ? queuedTrack.track.artwork : ""
                             artStyle: queuedTrack.track ? queuedTrack.track.artStyle : 0

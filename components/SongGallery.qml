@@ -68,9 +68,10 @@ GridView {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                 onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton) more.clicked();
+                    if (mouse.button === Qt.MiddleButton) gallery.controller.enqueueTrack(tile.track, false);
+                    else if (mouse.button === Qt.RightButton) more.clicked();
                     else if (mouse.modifiers & Qt.ControlModifier) select.clicked();
                     else tile.play();
                 }
@@ -80,6 +81,7 @@ GridView {
                 spacing: Theme.gap(5)
                 CoverArt {
                     id: sleeve
+                    MixProgress { controller: gallery.controller; track: tile.track }
                     pooled: tile.pooled
                     albumName: Theme.coverName(tile.track)
                     artwork: tile.track.artwork || ""

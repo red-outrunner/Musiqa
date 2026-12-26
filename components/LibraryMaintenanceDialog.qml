@@ -14,6 +14,7 @@ Dialog {
     property var backupPreview: ({})
     property string message: ""
     property bool messageIsError: false
+    property bool fingerprintScan: false
     property string keptUrl: ""
     property var duplicateUrls: []
     objectName: "libraryMaintenanceDialog"
@@ -107,8 +108,23 @@ Dialog {
             }
             ColumnLayout {
                 spacing: Theme.gap(12)
-                Text { text: "Find byte-identical files on demand. Files with matching sizes are compared using SHA-256. Choose a file to keep before moving the other copies to Trash."; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                ActionButton { objectName: "findDuplicateFilesButton"; text: "Find duplicates"; enabled: !root.busy && !root.library.scanning && !root.library.metadataBusy; onClicked: root.maintenance.findDuplicates() }
+                Text { text: "Exact copies use SHA-256. Fingerprints compare up to two minutes of audio locally, including different formats. Review possible matches individually."; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                RowLayout {
+                    ActionButton {
+                        objectName: "findDuplicateFilesButton"; text: "Exact copies"
+                        enabled: !root.busy && !root.library.scanning && !root.library.metadataBusy
+                        onClicked: { root.fingerprintScan = false; root.maintenance.findDuplicates(); }
+                    }
+                    ActionButton {
+                        objectName: "findFingerprints"; text: root.busy && root.fingerprintScan ? "Cancel scan" : "Audio fingerprints"
+                        primary: false
+                        enabled: (!root.busy || root.fingerprintScan) && !root.library.scanning && !root.library.metadataBusy
+                        onClicked: {
+                            if (root.busy) root.maintenance.cancelFingerprints();
+                            else root.fingerprintScan = root.maintenance.findFingerprints();
+                        }
+                    }
+                }
                 Text { text: root.maintenance.status; visible: text.length > 0; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                 ListView {
                     id: duplicateList
@@ -129,7 +145,7 @@ Dialog {
                             id: duplicateColumn
                             anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.gap(10) }
                             spacing: Theme.gap(8)
-                            Text { text: duplicateGroup.modelData.tracks.length + " identical files · " + Math.round(duplicateGroup.modelData.size / 1024) + " KB each"; color: Theme.text; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            Text { text: duplicateGroup.modelData.fingerprint ? duplicateGroup.modelData.tracks.length + " possible matches · select a song to review" : duplicateGroup.modelData.tracks.length + " identical files · " + Math.round(duplicateGroup.modelData.size / 1024) + " KB each"; color: Theme.text; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                             Repeater {
                                 model: duplicateGroup.modelData.tracks
                                 delegate: RadioButton {
@@ -143,6 +159,17 @@ Dialog {
                                 }
                             }
                             ActionButton {
+                                visible: !!duplicateGroup.modelData.fingerprint
+                                text: "Show selected file"; primary: false
+                                onClicked: root.library.revealTrack(duplicateGroup.keepUrl)
+                            }
+                            ActionButton {
+                                visible: !!duplicateGroup.modelData.fingerprint
+                                text: "Play selected"
+                                onClicked: { root.controller.playUrl(duplicateGroup.keepUrl); root.close(); }
+                            }
+                            ActionButton {
+                                visible: !duplicateGroup.modelData.fingerprint
                                 text: "Keep selected, trash other copies…"; primary: false; enabled: !root.busy
                                 onClicked: {
                                     root.keptUrl = duplicateGroup.keepUrl;

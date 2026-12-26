@@ -6,6 +6,7 @@ import MusicPlayer 1.0
 ColumnLayout {
     id: root
     required property var player
+    property var controller: null
     Layout.fillWidth: true
     spacing: Theme.gap(10)
     Label { text: "Audio output"; color: Theme.text; font: Theme.controlFont }
@@ -43,7 +44,19 @@ ColumnLayout {
         text: "Uses shared system audio. EasyEffects can process Musica on Linux. On Windows, select an output configured for Equalizer APO or a virtual audio device. An unavailable selection falls back to the system default."
         wrapMode: Text.WordWrap; color: Theme.muted; font: Theme.controlFont
     }
-    Label { text: "ReplayGain · loudness tags"; color: Theme.text; font: Theme.controlFont }
+    CheckBox {
+        objectName: "deviceProfilesCheck"
+        text: "Remember volume and equalizer for each output device"
+        checked: root.player.tools.deviceProfiles
+        onToggled: root.player.tools.deviceProfiles = checked
+        font: Theme.controlFont; Layout.fillWidth: true
+        contentItem: Text { text: parent.text; font: parent.font; color: Theme.text; wrapMode: Text.WordWrap; leftPadding: parent.indicator.width + parent.spacing; verticalAlignment: Text.AlignVCenter }
+    }
+    Label {
+        text: "Active output · " + root.player.outputDeviceName
+        color: Theme.muted; font: Theme.controlFont; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true
+    }
+    Label { text: "ReplayGain · loudness"; color: Theme.text; font: Theme.controlFont }
     ComboBox {
         objectName: "replayGainModeBox"
         Layout.fillWidth: true; font: Theme.controlFont
@@ -54,7 +67,38 @@ ColumnLayout {
     }
     Text {
         Layout.fillWidth: true
-        text: "Uses existing ReplayGain tags only. Track mode reads the song’s tags. Album mode looks for album gain within the same album. Peak tags help prevent clipping. Untagged songs stay unchanged; no library analysis or scan is started."
+        text: "Track and Album modes use ReplayGain tags first. For untagged songs, you can measure volume in the background. Results stay on this device and leave music files unchanged."
         wrapMode: Text.WordWrap; color: Theme.muted; font: Theme.controlFont
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        enabled: !!root.controller && root.player.tools.hasFfmpeg
+        ComboBox {
+            id: scope
+            objectName: "analysisScope"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            font: Theme.controlFont
+            Accessible.name: "Songs to analyze"
+            enabled: !root.player.tools.analyzing
+            model: ["Current queue", "Visible songs", "Selected songs"]
+        }
+        ActionButton {
+            objectName: "analyzeLoudness"
+            text: root.player.tools.analyzing ? "Cancel" : "Analyze"
+            onClicked: {
+                if (root.player.tools.analyzing) { root.player.tools.cancelAnalysis(); return; }
+                const urls = scope.currentIndex === 0 ? root.controller.queueUrls :
+                    scope.currentIndex === 1 ? root.controller.visibleTracks.fileUrls() : root.controller.selectedUrls;
+                if (urls.length) root.player.tools.analyze(urls);
+                else root.controller.showToast("Choose a group with at least one song.");
+            }
+        }
+    }
+    Label {
+        Layout.fillWidth: true
+        text: !root.player.tools.hasFfmpeg ? "Install FFmpeg to analyze loudness." :
+            root.player.tools.analysisStatus || "Analysis reads one file at a time and can increase CPU use."
+        wrapMode: Text.WordWrap; color: Theme.secondary; font: Theme.controlFont
     }
 }

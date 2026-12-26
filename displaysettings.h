@@ -43,6 +43,7 @@ class DisplaySettings : public QObject
     Q_PROPERTY(bool pauseOnDisconnect READ pauseOnDisconnect WRITE setPauseOnDisconnect NOTIFY desktopPreferencesChanged)
     Q_PROPERTY(bool highContrast READ highContrast WRITE setHighContrast NOTIFY appearanceChanged)
     Q_PROPERTY(bool largeControls READ largeControls WRITE setLargeControls NOTIFY preferencesChanged)
+    Q_PROPERTY(QStringList pinnedSettings READ pinnedSettings WRITE setPinnedSettings NOTIFY pinsChanged)
     Q_PROPERTY(QVariantMap shortcuts READ shortcuts NOTIFY shortcutsChanged)
     Q_PROPERTY(QVariantList shortcutOptions READ shortcutOptions NOTIFY shortcutsChanged)
     Q_PROPERTY(bool capturingShortcut READ capturingShortcut WRITE setCapturingShortcut NOTIFY shortcutCaptureChanged)
@@ -106,6 +107,8 @@ public:
     void setAvoidRecentShuffle(bool enabled);
     int shuffleRecentDays() const { return m_shuffleRecentDays; }
     void setShuffleRecentDays(int days);
+    QStringList pinnedSettings() const { return m_pins; }
+    void setPinnedSettings(const QStringList &pins);
     QVariantMap shortcuts() const;
     QVariantList shortcutOptions() const;
     Q_INVOKABLE QString setShortcut(const QString &id, const QString &sequence);
@@ -131,6 +134,7 @@ signals:
     void seekSecondsChanged();
     void artistSettingsChanged();
     void motionChanged();
+    void pinsChanged();
     void shortcutsChanged();
     void shortcutCaptureChanged();
     void libraryViewChanged();
@@ -166,6 +170,7 @@ private:
     bool m_onBattery = false, m_resumeAfterSleep = false, m_pauseOnDisconnect = true;
     bool m_highContrast = false, m_largeControls = false;
     bool m_capturingShortcut = false;
+    QStringList m_pins;
     QVariantMap m_shortcuts;
     QVariantList m_songColumns;
     bool m_avoidRecentShuffle = false;

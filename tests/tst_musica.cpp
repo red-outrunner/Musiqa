@@ -2541,7 +2541,18 @@ private slots:
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
             QCOMPARE(window->property("currentUrl").toString(), currentUrl);
             QCOMPARE(window->property("currentQueueId").toString(), currentId);
+            // At wider sizes the covered row can sit under the artwork. Its new
+            // double-click action hides the library and releases its row delegates.
+            auto *artwork = findItem(pane, "nowPlayingArtwork"); QVERIFY(artwork);
+            const bool overArtwork = artwork->contains(artwork->mapFromScene(point));
             QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, point);
+            QCOMPARE(window->property("fullscreenNowPlaying").toBool(), overArtwork);
+            QCOMPARE(window->property("currentQueueId").toString(), currentId);
+            if (overArtwork) {
+                QTest::keyClick(window, Qt::Key_Escape);
+                QTRY_VERIFY(!window->property("fullscreenNowPlaying").toBool());
+                QTRY_VERIFY(findItem(window->contentItem(), "songRow1"));
+            }
             QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, point);
             QVERIFY(!window->findChild<QObject *>("trackMenu")->property("visible").toBool());
             const auto scrollPosition = list->property("contentY").toReal();

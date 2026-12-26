@@ -8,6 +8,11 @@ Rectangle {
     id: root
     property var track: null
     property var waveform: null
+    property var tools: null
+    property bool remaining: false
+    signal timeRequested()
+    signal focusRequested()
+    signal mixRequested()
     property bool playing: false
     property bool shuffled: false
     property int repeatMode: 0
@@ -56,35 +61,42 @@ Rectangle {
             color: Theme.background
         }
     }
-    Image {
+    ArtworkBackdrop {
         id: backdrop
         objectName: "artworkBackdrop"
         anchors.fill: parent
+        track: root.track
         visible: Theme.preferences.artworkBackground && !Theme.preferences.highContrast && !!root.track
-        source: {
-            const revision = Theme.cache.revision;
-            if (!visible) return "";
-            const name = Theme.coverName(root.track);
-            if (!root.track.artwork && !name) return "";
-            const cover = root.track.artwork ? encodeURIComponent(root.track.artwork) + "?revision=" + revision
-                                             : "print/" + encodeURIComponent(name);
-            return "image://artwork/backdrop/" + Theme.preferences.artworkBlur + "/" + cover;
-        }
-        asynchronous: true
-        cache: false
-        fillMode: Image.PreserveAspectCrop
-        clip: true
-        opacity: status === Image.Ready ? (Theme.light ? 0.25 : 0.32) : 0
-        Behavior on opacity { enabled: !Theme.preferences.reduceEffects; NumberAnimation { duration: 220 } }
+        opacity: Theme.light ? 0.62 : 0.74
     }
+    // Preserve the colors around the cover and shade the text and controls.
     Rectangle {
+        id: shade
         anchors.fill: parent
         visible: backdrop.visible
+        readonly property real controlsStart: Math.max(0.15, Math.min(0.9,
+            (detailsScroll.x + nowPlayingContent.x + controlsColumn.x) / Math.max(1, width)))
+        function tone(alpha) {
+            return Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, alpha);
+        }
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.05) }
-            GradientStop { position: 0.65; color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.68) }
-            GradientStop { position: 1; color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.82) }
+            GradientStop { position: 0; color: shade.tone(0.04) }
+            GradientStop { position: shade.controlsStart * 0.45; color: shade.tone(0.12) }
+            GradientStop { position: shade.controlsStart; color: shade.tone(0.78) }
+            GradientStop { position: 1; color: shade.tone(0.74) }
+        }
+    }
+    Rectangle {
+        anchors { top: parent.top; left: parent.left; right: parent.right }
+        height: detailsScroll.y + Theme.gap(96)
+        visible: backdrop.visible
+        gradient: Gradient {
+            GradientStop { position: 0; color: shade.tone(0.92) }
+            GradientStop { position: 0.32; color: shade.tone(0.78) }
+            GradientStop { position: 0.62; color: shade.tone(0.30) }
+            GradientStop { position: 0.84; color: shade.tone(0.06) }
+            GradientStop { position: 1; color: shade.tone(0) }
         }
     }
     // A painted Rectangle doesn't consume input. Keep this behind the visible
@@ -127,6 +139,25 @@ Rectangle {
                 Layout.fillWidth: true
             }
             Layout.fillWidth: true
+        }
+        Button {
+            objectName: "nowPlayingMixButton"
+            visible: !!root.tools
+            horizontalPadding: Theme.gap(12); verticalPadding: Theme.gap(7)
+            text: root.tools ? (root.tools.loopB >= 0 ? "A–B  " : "") + root.tools.speed + "×" : ""
+            Accessible.name: "Playback speed and A–B repeat"
+            ToolTip.visible: hovered || visualFocus
+            ToolTip.text: Accessible.name
+            onClicked: root.mixRequested()
+            Keys.onReturnPressed: clicked()
+            contentItem: Text { text: parent.text; font: Theme.controlFont; color: Theme.accent }
+            background: Rectangle { radius: height / 2; color: parent.hovered ? Theme.hover : Theme.surface; border.color: parent.visualFocus ? Theme.accent : Theme.border }
+        }
+        IconButton {
+            objectName: "focusModeButton"
+            symbol: "focusMode"; label: "Distraction-free listening"
+            enabled: !!root.track
+            onClicked: root.focusRequested()
         }
         IconButton {
             objectName: "nowPlayingFullscreenButton"
@@ -180,6 +211,12 @@ Rectangle {
 
         spacing: Theme.gap(root.width < Theme.dp(850) ? 20 : 32)
         CoverArt {
+            objectName: "nowPlayingArtwork"
+            TapHandler { onDoubleTapped: root.fullscreenRequested() }
+            HoverHandler { id: artworkHover; cursorShape: Qt.PointingHandCursor }
+            ToolTip.visible: artworkHover.hovered
+            ToolTip.delay: 600
+            ToolTip.text: root.fullscreen ? "Double-click to leave fullscreen" : "Double-click for fullscreen"
             Layout.preferredWidth: Math.min(Theme.dp(430), root.width * 0.36, Math.max(Theme.dp(110), root.height - Theme.dp(160)))
             Layout.preferredHeight: Layout.preferredWidth
             Layout.alignment: Qt.AlignVCenter
@@ -188,12 +225,16 @@ Rectangle {
             radius: Theme.dp(14)
         }
         ColumnLayout {
+            id: controlsColumn
             Layout.fillWidth: true
             Layout.maximumWidth: Theme.dp(520)
             Layout.alignment: Qt.AlignVCenter
             spacing: Theme.gap(root.height < Theme.dp(600) ? 8 : 17)
             Text {
-                text: root.track && root.track.format ? root.track.format + "  ·  LOCAL AUDIO" : "LOCAL AUDIO"
+                objectName: "sourceQuality"
+                AudioQuality { id: quality; tools: root.tools; track: root.track }
+                text: quality.label || "LOCAL AUDIO"
+                Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.WordWrap
                 color: Theme.muted
                 font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(9)
                 font.letterSpacing: 1.6
@@ -272,7 +313,7 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 ActionButton { objectName: "nowPlayingLyricsButton"; text: "Lyrics"; symbol: "lyrics"; primary: false; enabled: !!root.track; onClicked: root.lyricsRequested() }
-                ActionButton { objectName: "nowPlayingBookmarksButton"; text: "Bookmarks"; symbol: "bookmark"; primary: false; enabled: !!root.track; onClicked: root.bookmarksRequested() }
+                ActionButton { objectName: "nowPlayingBookmarksButton"; text: "Chapters"; symbol: "bookmark"; Accessible.name: "Chapters and bookmarks"; primary: false; enabled: !!root.track; onClicked: root.bookmarksRequested() }
                 Item { Layout.fillWidth: true }
             }
             ColumnLayout {
@@ -291,6 +332,7 @@ Rectangle {
                     }
                     PlaybackSlider {
                         id: seekSlider
+                        loopTools: root.tools
                         waveform: root.waveform
                         verticalPadding: 1
                         Layout.preferredHeight: Theme.controlHeight(40)
@@ -304,10 +346,11 @@ Rectangle {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Text {
-                        text: root.time(root.position)
-                        color: Theme.muted
-                        font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(10)
+                    TimeButton {
+                        objectName: "nowPlayingTime"
+                        elapsed: root.position; duration: root.duration; remaining: root.remaining
+                        font.pointSize: Theme.textSize(10)
+                        onClicked: root.timeRequested()
                     }
                     Item {
                         Layout.fillWidth: true
@@ -380,9 +423,10 @@ Rectangle {
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: Theme.gap(12)
-                IconButton {
-                    symbol: root.muted || root.volume === 0 ? "mute" : "volume"
-                    label: root.muted ? "Unmute" : "Mute"
+                VolumeButton {
+                    objectName: "nowPlayingMute"
+                    muted: root.muted; volume: root.volume
+                    onAdjusted: level => root.volumeRequested(level)
                     onClicked: root.muteRequested()
                 }
                 PlaybackSlider {

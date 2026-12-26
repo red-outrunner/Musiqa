@@ -49,6 +49,7 @@ void DisplaySettings::initialize()
     m_pauseOnDisconnect = m_settings.value("desktop/pauseOnDisconnect", true).toBool();
     m_highContrast = m_settings.value("appearance/highContrast", false).toBool();
     m_largeControls = m_settings.value("view/largeControls", false).toBool();
+    m_pins = m_settings.value("view/pins").toStringList();
     m_shortcuts = m_settings.value("keyboard/shortcuts").toMap();
     const auto theme = m_settings.value("appearance/theme", "dark").toString();
     if (isKnownTheme(theme)) m_theme = theme;
@@ -132,6 +133,14 @@ void DisplaySettings::setTextScale(qreal scale)
     if (qFuzzyCompare(scale, m_textScale)) return;
     m_textScale = scale; m_saveTimer.start(); emit preferencesChanged();
 }
+void DisplaySettings::setPinnedSettings(const QStringList &pins)
+{
+    if (pins == m_pins) return;
+    m_pins = pins;
+    m_pins.removeDuplicates();
+    m_saveTimer.start();
+    emit pinsChanged();
+}
 void DisplaySettings::reset() { setDensity(QStringLiteral("automatic")); setTextScale(1); }
 QVariantMap DisplaySettings::exportPreferences()
 {
@@ -163,6 +172,7 @@ void DisplaySettings::importPreferences(const QVariantMap &values)
     setPauseOnDisconnect(values.value("desktop/pauseOnDisconnect", true).toBool());
     setHighContrast(values.value("appearance/highContrast", false).toBool());
     setLargeControls(values.value("view/largeControls", false).toBool());
+    setPinnedSettings(values.value("view/pins").toStringList());
     m_shortcuts = values.value("keyboard/shortcuts").toMap();
     emit shortcutsChanged();
     save();
@@ -186,6 +196,7 @@ void DisplaySettings::save()
     m_settings.setValue("desktop/pauseOnDisconnect", m_pauseOnDisconnect);
     m_settings.setValue("appearance/highContrast", m_highContrast);
     m_settings.setValue("view/largeControls", m_largeControls);
+    m_settings.setValue("view/pins", m_pins);
     m_settings.setValue("keyboard/shortcuts", m_shortcuts);
     m_settings.setValue("libraryView/songColumns", m_songColumns);
     m_settings.setValue("playback/avoidRecentShuffle", m_avoidRecentShuffle);

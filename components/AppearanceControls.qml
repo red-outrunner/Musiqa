@@ -5,6 +5,7 @@ import MusicPlayer 1.0
 
 ColumnLayout {
     id: root
+    required property var track
     spacing: Theme.gap(10)
     function choose(hex) {
         Theme.preferences.artworkColors = false;
@@ -83,20 +84,40 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
+        spacing: Theme.gap(14)
         enabled: Theme.preferences.artworkBackground && !Theme.preferences.highContrast
-        Label { text: "Blur"; font: Theme.controlFont; color: Theme.text }
-        Slider {
-            id: blur
-            objectName: "artworkBlurSlider"
-            Layout.fillWidth: true; Layout.minimumWidth: 0
-            from: 0; to: 100; stepSize: 5
-            value: Theme.preferences.artworkBlur
-            Accessible.name: "Album background blur"
-            onMoved: blurDelay.restart()
-            Timer { id: blurDelay; interval: 120; onTriggered: Theme.preferences.artworkBlur = Math.round(blur.value) }
-            onPressedChanged: if (!pressed) { blurDelay.stop(); Theme.preferences.artworkBlur = Math.round(value); }
+        ArtworkBackdrop {
+            objectName: "artworkBlurPreview"
+            track: root.track
+            sampleName: "Musica"
+            visible: parent.enabled
+            Layout.preferredWidth: Math.min(Theme.dp(116), root.width * 0.26)
+            Layout.preferredHeight: Layout.preferredWidth * 0.7
+            Accessible.name: "Background blur preview"
         }
-        Label { text: Math.round(blur.value) + "%"; font: Theme.controlFont; color: Theme.secondary }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: Theme.gap(4)
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    text: "Background blur"; font: Theme.controlFont; color: Theme.text
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
+                Label { text: Math.round(blur.value) + "%"; font: Theme.controlFont; color: Theme.secondary }
+            }
+            Slider {
+                id: blur
+                objectName: "artworkBlurSlider"
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+                from: 0; to: 100; stepSize: 5; snapMode: Slider.SnapAlways
+                value: Theme.preferences.artworkBlur
+                Accessible.name: "Album background blur"
+                // SnapAlways limits updates to the 5% steps, including during a drag.
+                onMoved: Theme.preferences.artworkBlur = Math.round(value)
+            }
+        }
     }
     Label { visible: Theme.preferences.highContrast; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "High contrast hides artwork backgrounds."; color: Theme.secondary; font: Theme.controlFont }
 }
