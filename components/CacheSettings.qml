@@ -12,8 +12,12 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Text { text: "Decoded artwork memory"; color: Theme.secondary; font: Theme.controlFont; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-        SpinBox { objectName: "artworkMemoryLimitBox"; from: 8; to: 256; stepSize: 8; editable: true; value: Theme.cache.memoryLimitMiB; onValueModified: Theme.cache.memoryLimitMiB = value }
+        SpinBox { objectName: "artworkMemoryLimitBox"; from: 0; to: 256; stepSize: 8; editable: true; value: Theme.cache.memoryLimitMiB; onValueModified: Theme.cache.memoryLimitMiB = value }
         Text { text: "MiB"; color: Theme.secondary; font: Theme.controlFont }
+    }
+    Text {
+        text: "Set memory to 0 to disable caching. Covers, generated artwork and blurred backgrounds share this limit. Images currently on screen still use memory."
+        color: Theme.muted; font: Theme.controlFont; Layout.fillWidth: true; wrapMode: Text.WordWrap
     }
     RowLayout {
         Layout.fillWidth: true
@@ -25,5 +29,5 @@ ColumnLayout {
     ActionButton { objectName: "clearArtworkCacheButton"; text: "Clear thumbnails"; primary: false; Layout.fillWidth: true; enabled: !Theme.cache.busy; onClicked: Theme.cache.clearThumbnails() }
     ActionButton { objectName: "clearAbandonedAudioButton"; text: "Clean abandoned audio buffers"; primary: false; Layout.fillWidth: true; enabled: !Theme.cache.busy; onClicked: Theme.cache.cleanAbandonedAudio() }
     Text { text: "Thumbnails rebuild as you browse. Music files, embedded covers, saved library entries, and buffers belonging to running players are kept."; color: Theme.muted; font: Theme.controlFont; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-    BusyIndicator { visible: Theme.cache.busy; running: Theme.cache.busy; Layout.alignment: Qt.AlignHCenter }
+    BusyIndicator { visible: Theme.cache.busy; running: Theme.uiActive && Theme.cache.busy; Layout.alignment: Qt.AlignHCenter }
 }

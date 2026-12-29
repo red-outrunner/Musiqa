@@ -2,7 +2,7 @@
 
 The application is written in C++17 and QML. A code editor is optional.
 
-For pitch-preserving playback speed and loudness analysis, install `ffmpeg` with the `atempo` and `replaygain` filters. Install `ffprobe` to read embedded chapters. Both executables should be on PATH. Cue sheets and bookmarks work without them. Audio fingerprinting requires the optional Chromaprint muxer. Check for `chromaprint` in the output of `ffmpeg -muxers`.
+Install the FFmpeg shared libraries and matching development headers for `libavformat`, `libavcodec`, `libavfilter` and `libavutil`. On Debian or Ubuntu, install `libavformat-dev libavcodec-dev libavfilter-dev libavutil-dev`. On Fedora with RPM Fusion, use `ffmpeg-devel`. CMake also accepts an unpacked SDK under `build/ffmpeg-sdk/usr/include/ffmpeg` with matching system libraries. The atempo and replaygain filters support speed changes and loudness analysis. Audio fingerprinting requires a build with the Chromaprint muxer. Runtime playback and analysis run in process.
 
 ## Linux
 

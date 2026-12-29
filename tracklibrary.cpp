@@ -20,6 +20,7 @@
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtConcurrentRun>
+#include "backgroundwork.h"
 #include <algorithm>
 
 namespace {
@@ -56,10 +57,25 @@ QString folderArtist(const QFileInfo &info, const QStringList &folders)
 }
 
 QVariantList scanFiles(const QStringList &folders, const QStringList &files,
-                       const QVariantMap &cache, const QString &artworkDirectory)
+                       const QVariantMap &cache, const QString &artworkDirectory, int *reused)
 {
     QSet<QString> paths;
     QHash<QString, QString> coverKeys;
+    QHash<QString, QPair<QString, QString>> sidecars;
+    const auto lookupCover = [&](const QString &folder) {
+        if (!sidecars.contains(folder)) {
+            QPair<QString, QString> cover;
+            for (const auto &name : {"cover.jpg", "cover.png", "folder.jpg", "folder.png", "Cover.jpg", "Cover.png"}) {
+                const QFileInfo image(QDir(folder).filePath(name));
+                if (!image.isFile()) continue;
+                cover.first = QUrl::fromLocalFile(image.absoluteFilePath()).toString();
+                cover.second = cover.first + "|" + QString::number(image.size()) + "|" + QString::number(image.lastModified().toMSecsSinceEpoch());
+                break;
+            }
+            sidecars.insert(folder, cover);
+        }
+        return sidecars.value(folder);
+    };
     const auto addFile = [&paths](const QString &path) {
         const QFileInfo info(path);
         if (info.isFile() && info.isReadable() && audioExtensions.contains(info.suffix().toLower()))
@@ -67,6 +83,8 @@ QVariantList scanFiles(const QStringList &folders, const QStringList &files,
     };
     QStringList roots = folders;
     std::sort(roots.begin(), roots.end(), [](const QString &a, const QString &b) { return a.size() < b.size(); });
+    const auto rootKey = QString::fromLatin1(QCryptographicHash::hash(roots.join(QChar::Null).toUtf8(),
+        QCryptographicHash::Sha256).toHex().left(24));
     QStringList scannedRoots;
     for (const QString &folder : roots) {
         bool covered = false;
@@ -76,8 +94,10 @@ QVariantList scanFiles(const QStringList &folders, const QStringList &files,
         scannedRoots.append(folder);
         QDirIterator it(folder, QDir::Files | QDir::Readable | QDir::NoSymLinks,
                         QDirIterator::Subdirectories);
-        while (it.hasNext())
+        while (it.hasNext()) {
+            BackgroundWork::checkpoint();
             addFile(it.next());
+        }
     }
     for (const QString &file : files)
         addFile(file);
@@ -87,14 +107,30 @@ QVariantList scanFiles(const QStringList &folders, const QStringList &files,
         const QFileInfo info(path);
         const QString url = QUrl::fromLocalFile(path).toString();
         const qint64 modified = info.lastModified().toMSecsSinceEpoch();
+        BackgroundWork::checkpoint();
         QVariantMap track = cache.value(url).toMap();
+        const auto cover = lookupCover(info.absolutePath());
+        const bool sameAudio = !track.isEmpty() && track.value("modified").toLongLong() == modified
+            && track.value("size").toLongLong() == info.size();
+        const auto savedArt = QUrl(track.value("artwork").toString()).toLocalFile();
+        const bool embedded = !savedArt.isEmpty() && QFileInfo(savedArt).absolutePath() == artworkDirectory;
+        const bool lostCover = embedded && !QFileInfo::exists(savedArt);
+        const bool currentTags = track.value("fileTagVersion").toInt() == FileTags::Version
+            || (!track.value("metadataError").toString().isEmpty() && track.value("scanTagVersion").toInt() == FileTags::Version);
+        if (sameAudio && !lostCover && currentTags && track.value("probed").toBool()
+            && track.value("metadataVersion").toInt() == TrackListModel::MetadataCacheVersion
+            && track.value("scanCover").toString() == cover.second
+            && track.value("scanRoots").toString() == rootKey) {
+            if (reused) ++*reused;
+            tracks.append(track);
+            continue;
+        }
         if (track.contains(QStringLiteral("automaticAlbum"))) {
             track[QStringLiteral("album")] = track.take(QStringLiteral("automaticAlbum"));
             track[QStringLiteral("albumId")] = track.take(QStringLiteral("automaticAlbumId"));
             track[QStringLiteral("albumArtist")] = track.take(QStringLiteral("automaticAlbumArtist"));
         }
-        if (track.isEmpty() || track.value(QStringLiteral("modified")).toLongLong() != modified
-            || track.value(QStringLiteral("size")).toLongLong() != info.size()) {
+        if (!sameAudio || lostCover) {
             QString title = info.completeBaseName();
             QString artist = QStringLiteral("Unknown artist");
             const int separator = title.indexOf(QStringLiteral(" - "));
@@ -108,22 +144,20 @@ QVariantList scanFiles(const QStringList &folders, const QStringList &files,
                 albumFolder.setPath(QFileInfo(albumFolder.absolutePath()).absolutePath());
             const QString album = folders.contains(albumFolder.absolutePath())
                 ? QStringLiteral("Singles") : albumFolder.dirName();
-            QString artwork;
-            for (const QString &name : {QStringLiteral("cover.jpg"), QStringLiteral("cover.png"),
-                                        QStringLiteral("folder.jpg"), QStringLiteral("folder.png"),
-                                        QStringLiteral("Cover.jpg"), QStringLiteral("Cover.png")}) {
-                const QString coverPath = info.dir().filePath(name);
-                if (QFileInfo::exists(coverPath)) {
-                    artwork = QUrl::fromLocalFile(coverPath).toString();
-                    break;
-                }
-            }
+            const auto artwork = cover.first;
             track = {{QStringLiteral("title"), title}, {QStringLiteral("artist"), artist},
                      {QStringLiteral("albumArtist"), artist},
                      {QStringLiteral("album"), album}, {QStringLiteral("genre"), QString()},
                      {QStringLiteral("duration"), 0}, {QStringLiteral("artwork"), artwork},
                      {QStringLiteral("probed"), false}};
         }
+        if (sameAudio && !embedded && track.value("scanCover").toString() != cover.second) {
+            track["artwork"] = cover.first;
+            track.remove("artworkKey");
+        }
+        track["scanCover"] = cover.second;
+        track["scanRoots"] = rootKey;
+        track["scanTagVersion"] = FileTags::Version;
         track.insert(QStringLiteral("fileUrl"), url);
         track.insert(QStringLiteral("modified"), modified);
         track.insert(QStringLiteral("size"), info.size());
@@ -151,6 +185,7 @@ QVariantList scanFiles(const QStringList &folders, const QStringList &files,
         AlbumGrouping::updateIdentity(track);
         tracks.append(track);
     }
+    if (reused && *reused == cache.size() && *reused == tracks.size()) return tracks;
     std::sort(tracks.begin(), tracks.end(), [](const QVariant &a, const QVariant &b) {
         const auto left = a.toMap();
         const auto right = b.toMap();
@@ -254,14 +289,25 @@ void TrackListModel::initialize(bool autoScan)
         if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::InvalidMedia)
             m_probeTimeout.start(0);
     });
-    connect(&m_scanWatcher, &QFutureWatcher<QVariantList>::finished, this, [this] {
+    connect(&m_scanWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
         if (m_rescanPending) {
             m_rescanPending = false;
             m_scanning = false;
             rescan();
             return;
         }
-        m_tracks = m_scanWatcher.result(); m_workingSetLoaded = true;
+        auto result = m_scanWatcher.future().takeResult();
+        const auto tracks = result.take("tracks").toList();
+        m_lastScan = result;
+        if (m_databaseSynchronized && result["reused"].toInt() == m_tracks.size() && tracks.size() == m_tracks.size()) {
+            m_scanning = false;
+            if (!m_libraryReady) { m_libraryReady = true; emit libraryReadyChanged(); }
+            emit scanProgressChanged();
+            emit scanningChanged();
+            m_releaseTimer.start();
+            return;
+        }
+        m_tracks = tracks; m_workingSetLoaded = true;
         m_trackRows.clear();
         int row = 0;
         m_processed = 0;
@@ -282,7 +328,7 @@ void TrackListModel::initialize(bool autoScan)
         if (!m_libraryReady) { m_libraryReady = true; emit libraryReadyChanged(); }
         emit scanningChanged();
         m_probeIndex = -1;
-        m_nextProbe.start();
+        if (m_indexing) m_nextProbe.start();
         saveSettings();
     });
     connect(this, &TrackListModel::scanningChanged, this, &TrackListModel::processOpenRequests);
@@ -908,8 +954,19 @@ void TrackListModel::rescan()
     emit scanProgressChanged();
     const QString artworkDirectory = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/artwork");
     ensureTracksLoaded();
-    if (m_metadataCache.isEmpty()) for (const auto &entry : m_tracks) m_metadataCache[entry.toMap().value("fileUrl").toString()] = entry;
-    m_scanWatcher.setFuture(QtConcurrent::run(scanFiles, m_folders, m_files, m_metadataCache, artworkDirectory));
+    m_scanWatcher.setFuture(QtConcurrent::run(BackgroundWork::pool(),
+        [previous = m_tracks, folders = m_folders, files = m_files, artworkDirectory] {
+            QVariantMap cache;
+            for (const auto &entry : previous) cache[entry.toMap().value("fileUrl").toString()] = entry;
+            int reused = 0;
+            const auto rows = scanFiles(folders, files, cache, artworkDirectory, &reused);
+            int removed = 0;
+            if (reused != cache.size()) {
+                for (const auto &entry : rows) cache.remove(entry.toMap().value("fileUrl").toString());
+                removed = cache.size();
+            }
+            return QVariantMap{{"tracks", rows}, {"reused", reused}, {"updated", rows.size() - reused}, {"removed", removed}};
+        }));
 }
 
 void TrackListModel::addFolder(const QUrl &folder)
@@ -1012,7 +1069,7 @@ void TrackListModel::processOpenRequests()
         const auto track = entry.toMap(); cache[track.value("fileUrl").toString()] = track;
     }
     const auto artworkDirectory = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/artwork");
-    m_openWatcher.setFuture(QtConcurrent::run(scanFiles, folders, files, cache, artworkDirectory));
+    m_openWatcher.setFuture(QtConcurrent::run(scanFiles, folders, files, cache, artworkDirectory, static_cast<int *>(nullptr)));
     emit foldersChanged(); emit openingFilesChanged();
 }
 
@@ -1039,7 +1096,7 @@ void TrackListModel::probeNext()
 {
     if (m_scanning)
         return;
-    if (m_coverWatcher.isRunning()) {
+    if (m_coverWatcher.isRunning() || BackgroundWork::yielding()) {
         m_nextProbe.start();
         return;
     }
@@ -1102,7 +1159,7 @@ void TrackListModel::finishProbe()
     m_coverGeneration = m_generation;
     m_coverIndex = m_probeIndex;
     const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/artwork");
-    m_coverWatcher.setFuture(QtConcurrent::run([cover, cacheDir, track]() mutable {
+    m_coverWatcher.setFuture(QtConcurrent::run(BackgroundWork::pool(), [cover, cacheDir, track]() mutable {
         // JPEG encoding and disk I/O must not block touchpad or touch events.
         QByteArray jpeg;
         QBuffer buffer(&jpeg);

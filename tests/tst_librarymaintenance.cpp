@@ -7,6 +7,7 @@
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include "librarymaintenance.h"
+#include "integrateddecoder.h"
 #include "librarystudio.h"
 #include <QProcess>
 #include "tracklibrary.h"
@@ -103,10 +104,7 @@ private slots:
     }
     void fingerprintsAcrossContainers()
     {
-        QProcess formats;
-        formats.start("ffmpeg", {"-hide_banner", "-muxers"});
-        QVERIFY(formats.waitForFinished());
-        if (!formats.readAllStandardOutput().contains("chromaprint")) QSKIP("Chromaprint unavailable");
+        if (!IntegratedDecoder::hasFingerprint()) QSKIP("Chromaprint unavailable");
         QTemporaryDir temp;
         const auto a = temp.filePath("original.wav"), b = temp.filePath("copy.flac"), c = temp.filePath("unrelated.wav");
         for (const auto &path : {a, c}) {
@@ -123,6 +121,12 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(maintenance->duplicateGroups().size(), 1, 15000);
         QCOMPARE(maintenance->duplicateGroups().first().toMap()["tracks"].toList().size(), 2);
         QVERIFY(!maintenance->trashDuplicates(QUrl::fromLocalFile(a).toString(), {QUrl::fromLocalFile(b).toString()}));
+        QVERIFY(maintenance->findFingerprints());
+        maintenance->setOnBattery(true);
+        QTRY_VERIFY(!maintenance->busy());
+        QVERIFY(!maintenance->findFingerprints());
+        QVERIFY(!maintenance->findDuplicates());
+        maintenance->setOnBattery(false);
         QVERIFY(maintenance->findFingerprints()); maintenance->cancelFingerprints();
         QTRY_VERIFY(!maintenance->busy());
         QVERIFY(QFileInfo::exists(a) && QFileInfo::exists(b));

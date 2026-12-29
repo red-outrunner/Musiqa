@@ -9,7 +9,7 @@ Slider {
     property bool muted: false
     property var waveform: null
     property var loopTools: null
-    readonly property var samples: visible && waveform ? waveform.levels : []
+    readonly property var samples: Theme.uiActive && visible && waveform ? waveform.levels : []
     // The two images only repaint as samples arrive. A clip follows playback.
     component Envelope: Canvas {
         required property color tint

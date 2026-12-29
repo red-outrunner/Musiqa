@@ -1,4 +1,5 @@
 #include "playbackworker.h"
+#include "backgroundwork.h"
 
 #include <QAudioDevice>
 #include <QFileInfo>
@@ -28,7 +29,7 @@ PlaybackWorker::PlaybackWorker(QObject *parent) : QObject(parent), m_mixer(48000
     connect(this, &PlaybackWorker::entryIdChanged, this, publish);
     connect(this, &PlaybackWorker::positionChanged, this, [this, publish] {
         const auto now = m_clock.elapsed();
-        if (m_economyMode && now - m_lastPositionPublish < 200) return;
+        if (now - m_lastPositionPublish < (m_uiSuspended ? 1000 : m_economyMode ? 200 : 0)) return;
         m_lastPositionPublish = now; publish();
     });
     connect(this, &PlaybackWorker::durationChanged, this, publish);
@@ -43,8 +44,7 @@ PlaybackWorker::PlaybackWorker(QObject *parent) : QObject(parent), m_mixer(48000
 PlaybackWorker::~PlaybackWorker()
 {
     m_pump.stop(); m_sleep.stop(); m_sleepTick.stop();
-    // Stopping a decoder process can emit ready/finished synchronously. Detach
-    // those callbacks before releasing PCM buffers or dismantling the timers.
+    // Detach callbacks before releasing PCM buffers and dismantling timers.
     for (const auto &weak : m_buffers)
         if (auto buffer = weak.lock()) disconnect(buffer.get(), nullptr, this, nullptr);
     resetOutput(); m_liveVoices.clear(); m_mixer.clear();
@@ -52,8 +52,18 @@ PlaybackWorker::~PlaybackWorker()
 
 AudioOutputStatistics PlaybackWorker::outputStatistics() const
 {
-    return {m_sink ? m_sink->processedUSecs() : 0,
-        m_submittedBytes / m_deviceFormat.bytesPerFrame(), m_format.sampleRate(), m_underruns};
+    AudioOutputStatistics stats{m_sink ? m_sink->processedUSecs() : 0,
+        m_submittedBytes / m_deviceFormat.bytesPerFrame(), m_format.sampleRate(), m_underruns, m_outputErrors};
+    const auto &current = m_mixer.current();
+    if (const auto &track = current.track) {
+        const auto end = track->availableEnd();
+        stats.complete = track->complete;
+        stats.bufferMs = qMax<qint64>(0, end - current.frame) * 1000 / stats.sampleRate;
+        stats.targetMs = qMax<qint64>(0, (track->complete ? end : track->targetFrame()) - current.frame) * 1000 / stats.sampleRate;
+    }
+    for (const auto *voice : {&current, &m_mixer.next(), &m_mixer.outgoing()})
+        if (voice->track) stats.pcmBytes += voice->track->pcmBytes();
+    return stats;
 }
 
 PlaybackSnapshot PlaybackWorker::snapshot()
@@ -61,7 +71,7 @@ PlaybackSnapshot PlaybackWorker::snapshot()
     PlaybackSnapshot result;
     result.revision = ++m_revision; result.generation = m_generation; result.sleepRevision = m_sleepRevision;
     result.source = m_source; result.entryId = m_entryId; result.position = m_position; result.duration = m_duration;
-    if (m_waveformEnabled) {
+    if (m_waveformEnabled && !m_uiSuspended) {
         if (const auto track = m_buffers.value(m_source.toString()).lock()) result.waveform = track->waveform;
     }
     result.state = m_state; result.status = m_status;
@@ -231,6 +241,14 @@ void PlaybackWorker::setEntryId(const QString &id) { if (id == m_entryId) return
 void PlaybackWorker::setState(QMediaPlayer::PlaybackState state) { if (state == m_state) return; m_state = state; emit playbackStateChanged(); }
 void PlaybackWorker::setStatus(QMediaPlayer::MediaStatus status) { if (status == m_status) return; m_status = status; emit mediaStatusChanged(); }
 
+void PlaybackWorker::setUiSuspended(bool hidden)
+{
+    m_uiSuspended = hidden;
+    m_sleepTick.setInterval(hidden ? 1000 : 250);
+    for (const auto *voice : {&m_mixer.current(), &m_mixer.next(), &m_mixer.outgoing()})
+        if (voice->track) voice->track->suspendVisuals = hidden;
+}
+
 void PlaybackWorker::setWaveformEnabled(bool enabled)
 {
     if (enabled == m_waveformEnabled) return;
@@ -252,6 +270,7 @@ std::shared_ptr<PcmTrack> PlaybackWorker::track(const QUrl &url, bool upcoming)
     }
     auto buffer = std::make_shared<PcmTrack>(url, m_format);
     buffer->speed = m_speed; buffer->skipSilence = m_skipSilence;
+    buffer->suspendVisuals = m_uiSuspended;
     buffer->setWaveformEnabled(m_waveformEnabled);
     connect(this, &PlaybackWorker::waveformEnabledChanged, buffer.get(), &PcmTrack::setWaveformEnabled);
     const std::weak_ptr<PcmTrack> weak = buffer;
@@ -469,7 +488,7 @@ void PlaybackWorker::sendListening(bool playing, bool finished)
 void PlaybackWorker::reportListening(const QString &token, const QUrl &url, qint64 position, qint64 duration, bool playing, bool finished, qint64 timestamp)
 {
     const auto previous = m_lastListeningReport.constFind(token);
-    if (m_economyMode && playing && !finished && previous != m_lastListeningReport.cend()
+    if ((m_economyMode || m_uiSuspended) && playing && !finished && previous != m_lastListeningReport.cend()
         && timestamp >= *previous && timestamp - *previous < 100) return;
     if (playing && !finished) m_lastListeningReport.insert(token, timestamp);
     else m_lastListeningReport.remove(token);
@@ -523,15 +542,16 @@ void PlaybackWorker::pump()
         const auto &current = m_mixer.current();
         if (!current.track || (!current.track->complete && !current.track->contains(current.frame))) return;
         const auto device = m_device;
-        if (device.isNull()) { setState(QMediaPlayer::StoppedState); emit errorOccurred(QMediaPlayer::ResourceError, tr("No audio output device is available.")); return; }
+        if (device.isNull()) { ++m_outputErrors; setState(QMediaPlayer::StoppedState); emit errorOccurred(QMediaPlayer::ResourceError, tr("No audio output device is available.")); return; }
         m_sink = std::make_unique<QAudioSink>(device, m_deviceFormat);
         auto *sink = m_sink.get();
         connect(sink, &QAudioSink::stateChanged, this, [this, sink](QAudio::State state) {
             if (state == QAudio::IdleState && m_state == QMediaPlayer::PlayingState
-                && m_submittedBytes > 0 && !m_mixer.ended()) ++m_underruns;
+                && m_submittedBytes > 0 && !m_mixer.ended()) { ++m_underruns; BackgroundWork::prioritizeAudio(); }
             if (state != QAudio::StoppedState || !m_sink || m_sink.get() != sink || sink->error() == QAudio::NoError) return;
             QTimer::singleShot(0, this, [this, sink] {
                 if (!m_sink || m_sink.get() != sink || sink->error() == QAudio::NoError) return;
+                ++m_outputErrors;
                 m_pump.stop(); sendListening(false); setState(QMediaPlayer::PausedState); resetOutput();
                 emit errorOccurred(QMediaPlayer::ResourceError, tr("The audio output became unavailable. Reconnect it and press Play."));
             });
@@ -540,7 +560,7 @@ void PlaybackWorker::pump()
         m_sink->setVolume(m_volume);
         m_output = m_sink->start();
         m_audioOrigin = m_clock.elapsed();
-        if (!m_output) { setState(QMediaPlayer::StoppedState); emit errorOccurred(QMediaPlayer::ResourceError, tr("Couldn't open the audio output device.")); return; }
+        if (!m_output) { ++m_outputErrors; setState(QMediaPlayer::StoppedState); emit errorOccurred(QMediaPlayer::ResourceError, tr("Couldn't open the audio output device.")); return; }
     }
     int iterations = 0;
     while (++iterations <= 8 && m_sink->bytesFree() >= m_deviceFormat.bytesPerFrame()) {

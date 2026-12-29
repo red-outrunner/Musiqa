@@ -54,6 +54,7 @@ public:
     void setProcessing(double speed, bool skipSilence);
     void setLoop(qint64 start, qint64 end);
     void applyAnalysis(const QUrl &url, const QVariantMap &gain);
+    void setUiSuspended(bool hidden);
     void setEconomyMode(bool enabled) { m_economyMode = enabled; emit optionsChanged(); }
     void recoverAudioOutput() { rebuildOutputForDevice(m_device); }
     void setEqualizerEnabled(bool enabled);
@@ -112,7 +113,8 @@ private:
     QByteArray m_pending;
     qint64 m_generatedFrames = 0;
     qint64 m_submittedBytes = 0;
-    quint64 m_underruns = 0;
+    quint64 m_underruns = 0, m_outputErrors = 0;
+    bool m_uiSuspended = false;
     QString m_displayToken, m_entryId;
     QUrl m_source;
     qint64 m_position = 0, m_duration = 0;

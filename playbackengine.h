@@ -45,6 +45,8 @@ class PlaybackEngine : public QObject
     Q_PROPERTY(QObject *tools READ tools CONSTANT)
     Q_PROPERTY(QObject *waveform READ waveform CONSTANT)
     Q_PROPERTY(bool waveformEnabled READ waveformEnabled WRITE setWaveformEnabled NOTIFY waveformEnabledChanged)
+    Q_PROPERTY(bool onBattery READ onBattery WRITE setOnBattery NOTIFY powerChanged)
+    Q_PROPERTY(bool uiSuspended READ uiSuspended WRITE setUiSuspended NOTIFY uiSuspendedChanged)
     Q_PROPERTY(bool economyMode READ economyMode WRITE setEconomyMode NOTIFY optionsChanged)
     Q_PROPERTY(bool pauseOnDisconnect READ pauseOnDisconnect WRITE setPauseOnDisconnect NOTIFY audioOutputChanged)
 public:
@@ -92,6 +94,11 @@ public:
     QObject *waveform() const;
     bool waveformEnabled() const { return m_waveformEnabled; }
     void setWaveformEnabled(bool enabled);
+    bool onBattery() const { return m_onBattery; }
+    bool uiSuspended() const { return m_uiSuspended; }
+    void setOnBattery(bool battery);
+    void setUiSuspended(bool hidden);
+    Q_INVOKABLE QVariantMap audioDiagnostics() const;
     bool economyMode() const { return m_snapshot.economyMode; }
     void setEconomyMode(bool enabled);
     bool pauseOnDisconnect() const { return m_pauseOnDisconnect; }
@@ -123,6 +130,8 @@ signals:
     void playbackStateChanged();
     void mediaStatusChanged();
     void seekableChanged();
+    void powerChanged();
+    void uiSuspendedChanged();
     void waveformEnabledChanged();
     void optionsChanged();
     void transitionChanged();
@@ -155,7 +164,8 @@ private:
     PlaybackWorker *m_worker = nullptr;
     LyricsDocument *m_lyrics = nullptr;
     Waveform *m_waveform = nullptr;
-    bool m_waveformEnabled = false;
+    bool m_waveformEnabled = false, m_onBattery = false, m_uiSuspended = false;
+    quint64 m_disconnects = 0;
     PlaybackSnapshot m_snapshot;
     QElapsedTimer m_snapshotAge;
     bool m_checkpointing = false;

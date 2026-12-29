@@ -18,6 +18,7 @@ Popup {
     readonly property var commands: {
         const c = controller, keys = Theme.preferences.shortcuts;
         const actions = [
+            ["Audio diagnostics", "Performance", () => c.openSettingsSection("Laptop and performance")],
             ["Search library", keys.search, () => c.focusSearch()],
             ["Play queue", "", () => { c.focusListening = false; c.queueOpen = true; }],
             [c.isPlaying ? "Pause playback" : "Play", keys.playPause, () => c.togglePlayback()],

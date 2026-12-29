@@ -13,6 +13,7 @@ Rectangle {
     clip: true
     Image {
         anchors.fill: parent
+        cache: false
         source: !root.visible || root.pooled || picture.status === Image.Ready ? ""
             : root.albumName && (!root.artwork || picture.status === Image.Error)
                 ? "image://artwork/print/" + encodeURIComponent(root.albumName)

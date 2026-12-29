@@ -15,6 +15,7 @@ Image {
                               : "print/" + encodeURIComponent(name);
         return "image://artwork/backdrop/" + Theme.preferences.artworkBlur + "/" + cover;
     }
+    cache: false
     asynchronous: true
     fillMode: Image.PreserveAspectCrop
     clip: true

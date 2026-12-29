@@ -79,7 +79,7 @@ For untagged files, select the current queue, visible songs or selected songs an
 
 - Use the **Library layout** button beside Shuffle to switch between **Automatic**, **Compact**, **Comfortable** and **Gallery**. Gallery keeps your song selection and sort order. You can also change the layout in **Settings → Display and layout**. Switch to a list to drag playlist tracks or resize columns. Default columns fit the window by narrowing the album column, then hiding album and duration when needed. Custom widths can scroll horizontally.
 - In **Settings → Appearance**, choose a preset accent or enter a color such as `#7DB7FF`. Choosing a color turns off automatic album accents. Turn on **Show album artwork behind Now Playing** and drag **Background blur** to preview the effect. The foreground cover stays sharp. High contrast hides the background and reduced motion disables the transition. Albums without covers get a landscape and initials based on their name.
-- Waveforms are off by default. Enable **Settings → Playback → Show waveforms on playback bars** to see a waveform build as you listen. Turning it off cancels analysis and restores the plain progress bar. To see the entire track before listening through it, use the waveform button beside the **Now Playing** seek bar. This option requires the FFmpeg executable. Press **×** to cancel the analysis. You can seek anywhere while it runs.
+- Waveforms are off by default. Enable **Settings → Playback → Show waveforms on playback bars** to see a waveform build as you listen. Turning it off cancels analysis and restores the plain progress bar. To see the entire track before listening through it, use the waveform button beside the **Now Playing** seek bar. Press **×** to cancel the analysis. You can seek anywhere while it runs.
 
 Choose **Teal dark**, **Teal light**, **Absolute dark**, **Bohemian light** or **Midnight indigo** in **Settings**. You can also change text size, layout, keyboard shortcuts and audio output. Optional controls include crossfade from **0–70 seconds**, gapless playback, a sleep timer, mono/stereo, and a **5–15 band equalizer**.
 
@@ -87,7 +87,14 @@ In the player’s **More → Gapless / crossfade** menu, enable **Crossfade when
 
 Artist-credit splitting is optional. No automatic BPM/key analysis or startup library scan runs.
 
-**Settings → Laptop and performance** contains battery saver, pause-on-disconnect, optional resume after sleep, and local startup/RAM/CPU measurements. Playback integrates with Linux MPRIS or Windows media controls. High contrast and larger icon controls are available under **Display and layout**; songs and collections also support keyboard navigation.
+**Settings → Laptop and performance** includes an audio diagnostics dashboard. Press **Ctrl+K** and search for **Audio diagnostics** to check decoder CPU use, memory, seconds buffered and interruptions. The dashboard also shows how many songs the last rescan processed, reused and removed.
+
+- Rescans check for new, changed and missing files, including folder artwork. The first scan after upgrading records the cache information for later scans.
+- **Settings → Artwork cache** sets the shared memory budget for covers, placeholders and blurred backgrounds. The default is 32 MiB. Set it to 0 to disable retention. Images currently displayed still need memory.
+- On battery power, loudness, full waveform and duplicate scans stop automatically. You can restart them on external power. This works independently of the battery saver setting when power monitoring is available.
+- Minimizing Musica reduces visual updates while playback, sleep timers, listening history and desktop controls continue to work.
+
+**Settings → Laptop and performance** also contains battery saver, pause-on-disconnect and optional resume after sleep. Playback integrates with Linux MPRIS or Windows media controls. High contrast and larger icon controls are available under **Display and layout**; songs and collections also support keyboard navigation.
 
 See [performance measurements](./PERFORMANCE.md) for the benchmark method and recorded results.
 

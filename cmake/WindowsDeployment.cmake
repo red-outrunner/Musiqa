@@ -52,7 +52,7 @@ if(VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
 elseif(_VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
     set(_musica_vcpkg_share "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share")
 endif()
-foreach(_musica_dependency taglib zlib)
+foreach(_musica_dependency taglib zlib ffmpeg)
     if(EXISTS "${_musica_vcpkg_share}/${_musica_dependency}/copyright")
         install(FILES "${_musica_vcpkg_share}/${_musica_dependency}/copyright"
                 DESTINATION "${CMAKE_INSTALL_DOCDIR}/licenses/${_musica_dependency}")

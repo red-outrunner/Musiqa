@@ -16,7 +16,7 @@ Dialog {
     readonly property var lyricLines: document.lines
     property bool followPlayback: true
     readonly property int currentLine: {
-        if (!document.synchronized || !lyricLines.length || displaySource.toString() !== player.source.toString()) return -1;
+        if (!Theme.uiActive || !visible || !document.synchronized || !lyricLines.length || displaySource.toString() !== player.source.toString()) return -1;
         let low = 0, high = lyricLines.length - 1, found = -1;
         const position = player.position;
         while (low <= high) {

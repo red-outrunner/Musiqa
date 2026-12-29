@@ -72,7 +72,7 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        enabled: !!root.controller && root.player.tools.hasFfmpeg
+        enabled: !!root.controller && root.player.tools.canAnalyze
         ComboBox {
             id: scope
             objectName: "analysisScope"
@@ -97,7 +97,8 @@ ColumnLayout {
     }
     Label {
         Layout.fillWidth: true
-        text: !root.player.tools.hasFfmpeg ? "Install FFmpeg to analyze loudness." :
+        text: root.player.onBattery ? "Connect external power to analyze loudness." :
+            !root.player.tools.canAnalyze ? "The installed audio library lacks the ReplayGain filter." :
             root.player.tools.analysisStatus || "Analysis reads one file at a time and can increase CPU use."
         wrapMode: Text.WordWrap; color: Theme.secondary; font: Theme.controlFont
     }

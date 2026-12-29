@@ -53,7 +53,7 @@ Dialog {
             Layout.fillWidth: true
             ActionButton { objectName: "migrationPreviewButton"; text: root.migration.busy ? "Finding files…" : "Preview"; enabled: !!root.playlistFile && !root.migration.busy; onClicked: { errorText.text = ""; root.migration.preview(root.playlistFile, root.searchFolder); } }
             ActionButton { text: "Change source"; primary: false; visible: root.hasPreview; onClicked: root.migration.clear() }
-            BusyIndicator { running: root.migration.busy; visible: running; Layout.preferredWidth: Theme.dp(28); Layout.preferredHeight: Theme.dp(28); Accessible.name: "Finding playlist files" }
+            BusyIndicator { running: Theme.uiActive && root.migration.busy; visible: running; Layout.preferredWidth: Theme.dp(28); Layout.preferredHeight: Theme.dp(28); Accessible.name: "Finding playlist files" }
             ActionButton { text: "Cancel search"; primary: false; visible: root.migration.busy; onClicked: root.migration.cancel() }
         }
         Label { objectName: "migrationSummary"; text: root.migration.summary.count ? root.migration.summary.count + " entries · " + root.migration.selectedCount + " selected · " + ((root.migration.summary.missing || 0) + (root.migration.summary.ambiguous || 0)) + " need attention" : ""; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }

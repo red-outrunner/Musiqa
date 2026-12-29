@@ -4,8 +4,8 @@
 #include "replaygain.h"
 #include <QCryptographicHash>
 #include <QFileInfo>
-#include <QProcess>
-#include <QRegularExpression>
+#include "integrateddecoder.h"
+#include "backgroundwork.h"
 #include <QtConcurrentRun>
 #include <cmath>
 
@@ -28,6 +28,15 @@ QVariantMap ListeningTools::gainFor(const QUrl &url) const
     return !gain.isEmpty() && current(QFileInfo(url.toLocalFile()), gain) ? gain : QVariantMap{};
 }
 
+bool ListeningTools::canAnalyze() const { return !m_onBattery && IntegratedDecoder::hasGain(); }
+
+void ListeningTools::setOnBattery(bool battery)
+{
+    m_onBattery = battery;
+    if (battery) cancelAnalysis();
+    emit analysisChanged();
+}
+
 void ListeningTools::cancelAnalysis()
 {
     if (m_analyzing) m_analysis.cancel();
@@ -35,7 +44,7 @@ void ListeningTools::cancelAnalysis()
 
 void ListeningTools::analyze(const QStringList &urls)
 {
-    if (!hasFfmpeg() || m_analyzing || urls.isEmpty()) return;
+    if (!canAnalyze() || m_analyzing || urls.isEmpty()) return;
     auto tracks = urls;
     tracks.removeDuplicates();
     m_total = tracks.size();
@@ -63,10 +72,8 @@ void ListeningTools::analyze(const QStringList &urls)
             + tr("%1 measured · %2 tagged or cached · %3 failed").arg(m_measured).arg(m_done - m_measured - m_failed).arg(m_failed);
         emit analysisChanged();
     });
-    m_analysis.setFuture(QtConcurrent::run([tracks, program = m_ffmpeg](QPromise<QVariantMap> &job) {
+    m_analysis.setFuture(QtConcurrent::run(BackgroundWork::pool(), [tracks](QPromise<QVariantMap> &job) {
         QSettings cache;
-        const QRegularExpression gainPattern(R"(track_gain\s*=\s*([+-]?[\d.]+))");
-        const QRegularExpression peakPattern(R"(track_peak\s*=\s*([\d.]+))");
         for (const auto &item : tracks) {
             if (job.isCanceled()) return;
             const QUrl url(item);
@@ -77,23 +84,11 @@ void ListeningTools::analyze(const QStringList &urls)
             } else if (!current(file, cache.value(gainKey(url)).toMap())) {
                 const auto tags = ReplayGain::read(file.absoluteFilePath());
                 if (!tags.contains("trackGain") && !tags.contains("albumGain")) {
-                    QProcess process;
-                    process.setStandardOutputFile(QProcess::nullDevice());
-                    process.start(program, {"-nostdin", "-nostats", "-hide_banner", "-threads", "1",
-                        "-filter_threads", "1", "-readrate", "30", "-i", file.absoluteFilePath(),
-                        "-map", "0:a:0", "-af", "replaygain", "-f", "null", "-"}, QIODevice::ReadOnly);
-                    QByteArray log;
-                    while (process.state() != QProcess::NotRunning) {
-                        if (job.isCanceled()) { process.kill(); process.waitForFinished(1000); return; }
-                        process.waitForFinished(100);
-                        log = (log + process.readAllStandardError()).right(8192);
-                    }
-                    const auto text = QString::fromUtf8(log);
-                    bool validGain = false, validPeak = false;
-                    const double gain = gainPattern.match(text).captured(1).toDouble(&validGain);
-                    const double peak = peakPattern.match(text).captured(1).toDouble(&validPeak);
-                    if (process.exitCode() == 0 && process.exitStatus() == QProcess::NormalExit && validGain && validPeak
-                        && std::isfinite(gain) && std::isfinite(peak) && peak > 0) {
+                    const auto measurement = IntegratedDecoder::run(
+                        {file.absoluteFilePath(), 0, 0, IntegratedDecoder::Task::Gain}, [&job] { return job.isCanceled(); });
+                    if (job.isCanceled()) return;
+                    const auto gain = measurement.gain, peak = measurement.peak;
+                    if (measurement.error.isEmpty() && std::isfinite(gain) && std::isfinite(peak) && peak > 0) {
                         result["gain"] = QVariantMap{{"trackGain", qBound(-60., gain, 18.)}, {"trackPeak", peak},
                             {"size", file.size()}, {"modified", file.lastModified().toMSecsSinceEpoch()}};
                     } else result["failed"] = true;

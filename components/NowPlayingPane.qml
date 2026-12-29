@@ -451,7 +451,7 @@ Rectangle {
         font: Theme.controlFont
         text: Qt.formatTime(new Date(), "hh:mm")
         Timer {
-            running: clock.visible
+            running: Theme.uiActive && clock.visible
             repeat: true
             triggeredOnStart: true
             interval: 1000

@@ -13,7 +13,9 @@ BUILDING.md in that source archive.
 - Windows TagLib and its dependencies: built by vcpkg. The package includes the
   installed port copyright files and a dependency-version manifest.
   Sources and patches: https://github.com/microsoft/vcpkg/tree/master/ports/taglib
-- Qt's codec plugins may use FFmpeg shared libraries supplied with the SDK.
+- Musica links FFmpeg shared libraries from Linux distribution packages or
+  the Windows vcpkg port. Qt's codec plugins may also use libraries from the SDK.
+  Sources and patches: https://github.com/microsoft/vcpkg/tree/master/ports/ffmpeg
   Source and license details: https://ffmpeg.org/legal.html and the Qt notices above.
 
 Qt is available under LGPL/GPL and commercial terms; TagLib under LGPL/MPL.

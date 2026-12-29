@@ -1,4 +1,5 @@
 #include "appdiagnostics.h"
+#include "integrateddecoder.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QSysInfo>
@@ -11,6 +12,7 @@
 
 AppDiagnostics::AppDiagnostics(QObject *parent) : QObject(parent)
 {
+    m_previousDecoderNs = IntegratedDecoder::totalCpuNs();
     m_clock.start(); m_previousCpuNs = processCpuNs();
 }
 void AppDiagnostics::setStartupMs(qint64 value)
@@ -52,6 +54,9 @@ qint64 AppDiagnostics::residentBytes()
 void AppDiagnostics::refresh()
 {
     const auto elapsed = m_clock.nsecsElapsed(), cpu = processCpuNs();
+    const auto decoderNs = IntegratedDecoder::totalCpuNs();
+    if (elapsed > 0) m_decoderCpu = qMax(0.0, double(decoderNs - m_previousDecoderNs) * 100 / elapsed);
+    m_previousDecoderNs = decoderNs;
     m_sampleWindowMs = elapsed / 1000000;
     if (elapsed > 0) m_cpuPercent = qMax(0.0, double(cpu - m_previousCpuNs) * 100 / elapsed);
     m_previousCpuNs = cpu; m_clock.restart();
@@ -61,5 +66,5 @@ QVariantMap AppDiagnostics::snapshot() const
 {
     return {{"version", QCoreApplication::applicationVersion()}, {"os", QSysInfo::prettyProductName()},
         {"architecture", QSysInfo::currentCpuArchitecture()}, {"startupMs", m_startupMs},
-        {"residentMiB", m_memoryMiB}, {"cpuPercentOneCore", m_cpuPercent}, {"cpuSampleMs", m_sampleWindowMs}};
+        {"residentMiB", m_memoryMiB}, {"decoderCpuPercentOneCore", m_decoderCpu}, {"cpuPercentOneCore", m_cpuPercent}, {"cpuSampleMs", m_sampleWindowMs}};
 }

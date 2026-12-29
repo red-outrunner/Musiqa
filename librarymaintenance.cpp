@@ -1,4 +1,5 @@
 #include "librarymaintenance.h"
+#include "backgroundwork.h"
 #include "tracklibrary.h"
 #include "albumgrouping.h"
 #include "collectionfeatures.h"
@@ -62,6 +63,7 @@ QString hashFile(const QString &url, const std::shared_ptr<std::atomic_bool> &ca
     QCryptographicHash hash(QCryptographicHash::Sha256);
     while (!file.atEnd()) {
         if (cancel && cancel->load()) return {};
+        BackgroundWork::checkpoint();
         const auto bytes = file.read(1024 * 1024);
         if (bytes.isEmpty()) return {};
         hash.addData(bytes);
@@ -137,6 +139,11 @@ LibraryMaintenance::LibraryMaintenance(TrackListModel *library)
     connect(&m_worker, &QFutureWatcher<QVariantMap>::finished, this, [this] {
         const auto result = m_worker.result();
         emit busyChanged();
+        if ((m_operation == "duplicates" || m_operation == "fingerprints") && m_cancel->load()) {
+            setStatus(m_onBattery ? tr("Analysis stopped on battery power.") : tr("Scan canceled."));
+            emit completed(m_status);
+            return;
+        }
         if (result.contains("error")) { setStatus(result.value("error").toString()); emit error(m_status); return; }
         if (m_operation == "fingerprints") {
             m_duplicates = result.value("groups").toList();
@@ -288,14 +295,22 @@ bool LibraryMaintenance::applyRelink(const QVariantMap &preview)
     return true;
 }
 
+void LibraryMaintenance::setOnBattery(bool battery)
+{
+    if (m_onBattery == battery) return;
+    m_onBattery = battery;
+    if (battery && (m_operation == "fingerprints" || m_operation == "duplicates")) m_cancel->store(true);
+    emit powerChanged();
+}
+
 bool LibraryMaintenance::findDuplicates()
 {
-    if (!available()) return false;
+    if (m_onBattery || !available()) return false;
     m_cancel = std::make_shared<std::atomic_bool>(false);
     const auto tracks = m_library->tracks(); const auto cancel = m_cancel;
     m_operation = "duplicates"; m_duplicates.clear(); emit duplicateGroupsChanged();
     setStatus(tr("Comparing files by size and SHA-256…"));
-    m_worker.setFuture(QtConcurrent::run([tracks, cancel] {
+    m_worker.setFuture(QtConcurrent::run(BackgroundWork::pool(), [tracks, cancel] {
         QMap<qint64, QVariantList> sizes;
         int skipped = 0;
         for (const auto &item : tracks) {
@@ -307,6 +322,7 @@ bool LibraryMaintenance::findDuplicates()
         }
         QVariantList groups;
         for (auto it = sizes.cbegin(); it != sizes.cend(); ++it) {
+            if (cancel->load()) return QVariantMap{};
             if (it.value().size() < 2) continue;
             QMap<QString, QVariantList> hashes;
             for (const auto &item : it.value()) {

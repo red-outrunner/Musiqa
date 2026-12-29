@@ -12,7 +12,7 @@ Rectangle {
     focus: true
     function wake() { hideTimer.restart(); }
     function leaveMode() { controller.focusListening = false; }
-    Timer { id: hideTimer; interval: 3000; running: true }
+    Timer { id: hideTimer; interval: 3000; running: Theme.uiActive }
     MouseArea {
         anchors.fill: parent
         hoverEnabled: true
@@ -69,13 +69,13 @@ Rectangle {
         symbol: "close"; label: "Exit distraction-free mode (Esc)"
         onClicked: root.leaveMode()
         opacity: root.reveal || hovered ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.preferences.reduceEffects ? 0 : 180 } }
+        Behavior on opacity { NumberAnimation { duration: !Theme.uiActive || Theme.preferences.reduceEffects ? 0 : 180 } }
     }
     RowLayout {
         id: controls
         anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter; bottomMargin: Theme.gap(14) }
         opacity: root.reveal || hover.hovered || previous.visualFocus || play.visualFocus || next.visualFocus ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.preferences.reduceEffects ? 0 : 180 } }
+        Behavior on opacity { NumberAnimation { duration: !Theme.uiActive || Theme.preferences.reduceEffects ? 0 : 180 } }
         HoverHandler { id: hover; onHoveredChanged: root.wake() }
         spacing: Theme.gap(16)
         IconButton { id: previous; symbol: "previous"; label: "Previous track"; onClicked: root.controller.previousTrack() }

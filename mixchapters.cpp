@@ -2,12 +2,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QProcess>
+#include "integrateddecoder.h"
 #include <QRegularExpression>
-#include <QStandardPaths>
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
@@ -93,27 +89,8 @@ void ListeningTools::readChapters(const QUrl &track, const QUrl &cue)
         if (!rows.isEmpty()) status = tr("%1 chapters from %2").arg(rows.size()).arg(QFileInfo(path).fileName());
         else if (!cue.isEmpty()) status = tr("No matching audio chapters in this cue sheet.");
         else if (track.isLocalFile() && song.isFile()) {
-            const auto probe = QStandardPaths::findExecutable("ffprobe");
-            if (!probe.isEmpty()) {
-                QProcess process;
-                process.setStandardErrorFile(QProcess::nullDevice());
-                process.start(probe, {"-v", "error", "-show_entries", "chapter=start_time:chapter_tags=title",
-                    "-of", "json", song.absoluteFilePath()}, QIODevice::ReadOnly);
-                for (int n = 0; n < 80 && process.state() != QProcess::NotRunning && !job.isCanceled(); ++n)
-                    process.waitForFinished(100);
-                if (process.state() != QProcess::NotRunning) { process.kill(); process.waitForFinished(1000); }
-                const auto chapters = QJsonDocument::fromJson(process.readAllStandardOutput()).object().value("chapters").toArray();
-                for (const auto &item : chapters) {
-                    const auto obj = item.toObject();
-                    bool ok = false;
-                    const double seconds = obj.value("start_time").toVariant().toDouble(&ok);
-                    if (!ok || !std::isfinite(seconds) || seconds < 0 || seconds > 1e9) continue;
-                    const auto title = obj.value("tags").toObject().value("title").toString();
-                    rows.append(QVariantMap{{"position", qRound64(seconds * 1000)},
-                        {"name", title.isEmpty() ? tr("Chapter %1").arg(rows.size() + 1) : title}});
-                }
-                if (!rows.isEmpty()) status = tr("%1 embedded chapters").arg(rows.size());
-            } else status = tr("Install ffprobe to read embedded chapters, or open a cue sheet.");
+            rows = IntegratedDecoder::chapters(song.absoluteFilePath(), [&job] { return job.isCanceled(); });
+            if (!rows.isEmpty()) status = tr("%1 embedded chapters").arg(rows.size());
         }
         if (status.isEmpty()) status = tr("Open a cue sheet or add named timestamps below.");
         job.addResult(QVariantMap{{"rows", rows}, {"status", status}});

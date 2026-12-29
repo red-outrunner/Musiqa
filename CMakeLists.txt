@@ -66,6 +66,23 @@ endif()
 
 add_library(musica_library STATIC tracklibrary.cpp tracklibrary.h libraryfeatures.cpp librarymodels.cpp librarymodels.h albumgrouping.cpp albumgrouping.h listeninghistory.cpp listeninghistory.h mprisservice.cpp mprisservice.h)
 target_sources(musica_library PRIVATE musiclibrary.cpp librarystudio.h librarystudio.cpp discovery.cpp onlineartwork.cpp fingerprints.cpp listeningtools.h listeningtools.cpp audioquality.cpp mixchapters.cpp gainanalysis.cpp waveform.cpp waveform.h audiomixer.cpp audiomixer.h playbackengine.cpp playbackengine.h)
+# Use the in-process FFmpeg libraries for playback and offline analysis.
+find_path(MUSICA_AV_INCLUDE libavformat/avformat.h
+    HINTS "${CMAKE_BINARY_DIR}/ffmpeg-sdk/usr/include" "${CMAKE_SOURCE_DIR}/build/ffmpeg-sdk/usr/include"
+    PATH_SUFFIXES ffmpeg REQUIRED)
+target_include_directories(musica_library SYSTEM PRIVATE "${MUSICA_AV_INCLUDE}")
+foreach(component avformat avcodec avfilter avutil)
+    string(TOUPPER "${component}" upper)
+    set(version_header "${MUSICA_AV_INCLUDE}/lib${component}/version_major.h")
+    if(NOT EXISTS "${version_header}")
+        set(version_header "${MUSICA_AV_INCLUDE}/lib${component}/version.h")
+    endif()
+    file(STRINGS "${version_header}" version_line REGEX "^#define LIB${upper}_VERSION_MAJOR +[0-9]+")
+    string(REGEX MATCH "[0-9]+$" major "${version_line}")
+    find_library(MUSICA_${upper} NAMES ${component} lib${component}.so.${major} REQUIRED)
+    target_link_libraries(musica_library PRIVATE "${MUSICA_${upper}}")
+endforeach()
+target_sources(musica_library PRIVATE integrateddecoder.cpp integrateddecoder.h backgroundwork.cpp backgroundwork.h)
 target_sources(musica_library PRIVATE playbackworker.cpp playbackworker.h playbackstate.h)
 target_sources(musica_library PRIVATE desktopenvironment.cpp desktopenvironment.h appdiagnostics.cpp appdiagnostics.h windowsmediacontrols.cpp windowsmediacontrols.h)
 target_sources(musica_library PRIVATE playlistmigration.cpp playlistmigration.h)

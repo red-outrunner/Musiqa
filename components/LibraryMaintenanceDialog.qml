@@ -108,17 +108,17 @@ Dialog {
             }
             ColumnLayout {
                 spacing: Theme.gap(12)
-                Text { text: "Exact copies use SHA-256. Fingerprints compare up to two minutes of audio locally, including different formats. Review possible matches individually."; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                Text { text: root.maintenance.onBattery ? "Connect external power to compare files or audio fingerprints." : "Exact copies use SHA-256. Fingerprints compare up to two minutes of audio locally, including different formats. Review possible matches individually."; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                 RowLayout {
                     ActionButton {
                         objectName: "findDuplicateFilesButton"; text: "Exact copies"
-                        enabled: !root.busy && !root.library.scanning && !root.library.metadataBusy
+                        enabled: !root.maintenance.onBattery && !root.busy && !root.library.scanning && !root.library.metadataBusy
                         onClicked: { root.fingerprintScan = false; root.maintenance.findDuplicates(); }
                     }
                     ActionButton {
                         objectName: "findFingerprints"; text: root.busy && root.fingerprintScan ? "Cancel scan" : "Audio fingerprints"
                         primary: false
-                        enabled: (!root.busy || root.fingerprintScan) && !root.library.scanning && !root.library.metadataBusy
+                        enabled: !root.maintenance.onBattery && (!root.busy || root.fingerprintScan) && !root.library.scanning && !root.library.metadataBusy
                         onClicked: {
                             if (root.busy) root.maintenance.cancelFingerprints();
                             else root.fingerprintScan = root.maintenance.findFingerprints();
@@ -182,7 +182,7 @@ Dialog {
                 }
             }
         }
-        BusyIndicator { running: root.busy; visible: running; Layout.alignment: Qt.AlignHCenter }
+        BusyIndicator { running: Theme.uiActive && root.busy; visible: running; Layout.alignment: Qt.AlignHCenter }
         Text { text: root.message; visible: text.length > 0; color: root.messageIsError ? "#ef4444" : Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     }
     NativeDialogs.FolderDialog { id: chooseFolder; title: "Moved music folder"; onAccepted: { newFolder.text = selectedFolder.toString(); root.repairPreview = ({}); } }

@@ -2,11 +2,11 @@
 #include "playbackengine.h"
 #include "playbackworker.h"
 #include <QScopedValueRollback>
-#include <QStandardPaths>
+#include "integrateddecoder.h"
 #include <cmath>
 
 ListeningTools::ListeningTools(PlaybackEngine *player)
-    : QObject(player), m_player(player), m_ffmpeg(QStandardPaths::findExecutable("ffmpeg"))
+    : QObject(player), m_player(player), m_tempoAvailable(IntegratedDecoder::hasTempo())
 {
     m_skip = m_settings.value("playback/skipSilence", false).toBool();
     m_resume = m_settings.value("playback/resumeLongTracks", true).toBool();

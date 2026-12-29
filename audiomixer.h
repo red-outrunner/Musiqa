@@ -18,6 +18,9 @@ public:
     void decode(qint64 frame = 0);
     void seekTo(qint64 frame);
     void cancelDecode();
+    bool suspendVisuals = false;
+    qint64 targetFrame() const { return m_target; }
+    qint64 pcmBytes() const { return m_pcm.capacity(); }
     bool streaming() const { return m_capacity > 0; }
     bool hasDuration() const { return complete || m_estimatedFrames > 0; }
     qint64 firstFrame() const { return m_first; }

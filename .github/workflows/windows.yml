@@ -43,7 +43,7 @@ jobs:
         run: |
           $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
           "VCPKG_ROOT=$env:VCPKG_ROOT" >> $env:GITHUB_ENV
-          & "$env:VCPKG_ROOT/vcpkg.exe" install taglib:x64-windows
+          & "$env:VCPKG_ROOT/vcpkg.exe" install taglib:x64-windows "ffmpeg[core,avcodec,avfilter,avformat,swresample]:x64-windows"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -or -not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
             choco install ffmpeg --yes --no-progress --limit-output

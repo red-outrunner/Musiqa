@@ -1574,6 +1574,11 @@ private slots:
         QTRY_COMPARE(preferences->batterySaverMode(), QString("always")); QTRY_VERIFY(player->economyMode()); QVERIFY(preferences->reduceEffects());
         QVERIFY(insideWindow(window, revealSetting(window, "pauseOnDisconnectCheckBox")));
         QVERIFY(insideWindow(window, revealSetting(window, "resumeAfterSleepCheckBox")));
+        QVERIFY(insideWindow(window, revealSetting(window, "audioBufferStatus")));
+        preferences->setOnBattery(true);
+        QTRY_VERIFY(player->onBattery());
+        preferences->setOnBattery(false);
+        QTRY_VERIFY(!player->onBattery());
         QVERIFY(insideWindow(window, revealSetting(window, "highContrastCheckBox"))); QVERIFY(click(window, "highContrastCheckBox")); QVERIFY(preferences->highContrast());
         QVERIFY(insideWindow(window, revealSetting(window, "largeControlsCheckBox"))); QVERIFY(click(window, "largeControlsCheckBox")); QVERIFY(preferences->largeControls());
         QVERIFY(click(window, "closeSettingsButton")); QTest::qWait(30);

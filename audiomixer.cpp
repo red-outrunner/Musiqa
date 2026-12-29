@@ -1,92 +1,57 @@
 #include "audiomixer.h"
 #include "waveform.h"
 #include "replaygain.h"
-#include "taglibpath.h"
-#include <audioproperties.h>
-#include <fileref.h>
+#include "integrateddecoder.h"
+#include "backgroundwork.h"
+#include <atomic>
 #include <QtConcurrentRun>
 
 #include <QAudioBuffer>
 #include <QMutex>
 #include <QWaitCondition>
 #include <QThreadPool>
-#include <QProcess>
 #include <QUuid>
-#include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-// The blocking pipe reader runs outside the audio and UI threads. Waiting here
-// leaves the OS pipe full, so FFmpeg sleeps instead of filling QProcess RAM.
-// The mutex protects both the byte budget and delivery to a live receiver.
+// The decoder owns its codec state on a dedicated pool thread. Demand is
+// measured from the seek origin and includes queued, undelivered blocks.
 struct PcmTrack::Pipe {
     QMutex mutex;
     QWaitCondition demand;
     PcmTrack *receiver = nullptr;
+    std::atomic_bool canceled{false};
     qint64 allowed = 0;
 
-    void run(const QString &program, const QStringList &args, int frameSize, const QString &probePath)
+    void run(const IntegratedDecoder::Request &request)
     {
-        QProcess process;
-        process.setProgram(program);
-        process.setArguments(args);
-        QByteArray pending, diagnostics;
-        qint64 sent = 0, duration = 0;
-        auto deliver = [&](bool finished, const QString &failure) {
-            QMutexLocker lock(&mutex);
-            if (!receiver) return;
-            const auto size = pending.size() / frameSize * frameSize;
-            auto chunk = pending.left(size);
-            pending.remove(0, size);
-            sent += size;
-            QMetaObject::invokeMethod(receiver, [track = receiver, session = receiver->m_pipe, chunk, finished, failure, duration] {
+        const int stride = request.channels * sizeof(float);
+        qint64 sent = 0;
+        auto post = [&](QByteArray chunk, qint64 duration, bool finished, const QString &error) {
+            QMetaObject::invokeMethod(receiver, [track = receiver, session = receiver->m_pipe,
+                chunk = std::move(chunk), duration, finished, error] {
                 if (track->m_pipe != session) return;
                 if (duration > 0 && !track->hasDuration()) track->setInfo({{"duration", duration}});
-                track->receive(chunk, finished, failure);
+                track->receive(chunk, finished, error);
             }, Qt::QueuedConnection);
-            duration = 0;
         };
-        {
-            QMutexLocker lock(&mutex);
-            if (!receiver) return;
-        }
-        process.start(QIODevice::ReadOnly);
-        if (!process.waitForStarted(5000)) {
-            deliver(true, process.errorString());
-            return;
-        }
-        // Files opened directly can lack a library duration. Probe once off
-        // the audio thread so seeking and transition planning work before EOF.
-        if (!probePath.isEmpty()) {
-            const auto path = TagLibPath::encode(probePath);
-            TagLib::FileRef file(TagLibPath::data(path), true, TagLib::AudioProperties::Fast);
-            if (!file.isNull() && file.audioProperties())
-                duration = file.audioProperties()->lengthInMilliseconds();
-        }
-        for (;;) {
-            {
+        const auto result = IntegratedDecoder::run(request, [this] { return canceled.load(); },
+            [&](const char *data, int frames, qint64 duration) {
                 QMutexLocker lock(&mutex);
-                while (receiver && sent >= allowed) demand.wait(&mutex);
-                if (!receiver) break;
-            }
-            process.waitForReadyRead(50);
-            diagnostics = (diagnostics + process.readAllStandardError()).right(2000);
-            pending.append(process.readAllStandardOutput());
-            if (process.state() == QProcess::NotRunning) {
-                QString failure;
-                if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-                    failure = QString::fromUtf8(diagnostics).trimmed();
-                    if (failure.isEmpty()) failure = process.errorString();
+                while (frames > 0) {
+                    while (receiver && sent >= allowed) demand.wait(&mutex);
+                    if (!receiver) return false;
+                    const int count = qMin<qint64>(frames, (allowed - sent) / stride);
+                    post(QByteArray(data, count * stride), sent ? 0 : duration, false, {});
+                    sent += count * stride;
+                    data += count * stride;
+                    frames -= count;
                 }
-                deliver(true, failure);
-                return;
-            }
-            if (pending.size() >= 32768 || (!sent && pending.size() >= frameSize))
-                deliver(false, {});
-        }
-        process.kill();
-        process.waitForFinished(1000);
+                return true;
+            });
+        QMutexLocker lock(&mutex);
+        if (receiver) post({}, 0, true, result.error);
     }
 };
 
@@ -109,6 +74,7 @@ void PcmTrack::cancelDecode()
     m_start.stop();
     if (const auto pipe = m_pipe) {
         QMutexLocker lock(&pipe->mutex);
+        pipe->canceled.store(true);
         pipe->receiver = nullptr;
         m_pipe.reset();
         pipe->demand.wakeOne();
@@ -223,7 +189,7 @@ bool PcmTrack::append(const char *data, qint64 bytes)
         m_pcm.append(data, bytes);
     } else {
         if (count > m_capacity) return false;
-        if (m_waveformEnabled)
+        if (m_waveformEnabled && !suspendVisuals)
             Waveform::measure(waveform, data, int(count), format.channelCount(), m_frames, m_estimatedFrames);
         const auto offset = (m_frames - m_origin) % m_capacity * stride;
         const auto first = qMin(bytes, m_capacity * stride - offset);
@@ -283,7 +249,7 @@ void PcmTrack::decode(qint64 frame)
     m_target = m_origin + 2LL * format.sampleRate();
     m_discard = 0;
     m_pcm.clear();
-    // Coalesce scrub gestures and rapid skips before launching a process.
+    // Coalesce scrub gestures and rapid skips before opening a file.
     m_start.start(45);
 }
 
@@ -326,26 +292,17 @@ void PcmTrack::receive(const QByteArray &data, bool finished, const QString &fai
 
 void PcmTrack::startDecoder()
 {
-    const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
-    if (!ffmpeg.isEmpty() && url.isLocalFile()) {
-        QStringList args{"-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1"};
-        if (m_origin)
-            args << "-ss" << QString::number(double(m_origin) * speed / format.sampleRate(), 'f', 9);
-        args << "-i" << url.toLocalFile() << "-vn";
-        if (speed != 1) args << "-af" << ("atempo=" + QString::number(speed, 'f', 4));
-        args << "-ac" << QString::number(format.channelCount())
-             << "-ar" << QString::number(format.sampleRate()) << "-f"
-             << (QSysInfo::ByteOrder == QSysInfo::LittleEndian ? "f32le" : "f32be") << "pipe:1";
+    if (url.isLocalFile()) {
         m_pipe = std::make_shared<Pipe>();
         m_pipe->receiver = this;
         m_pipe->allowed = (m_target - m_origin) * format.bytesPerFrame();
-        // Don't tie up the pool used by scans, metadata and artwork.
+        const IntegratedDecoder::Request request{url.toLocalFile(), format.sampleRate(), format.channelCount(),
+            IntegratedDecoder::Task::Playback, qRound64(m_origin * 1000000.0 * speed / format.sampleRate()), speed};
         static QThreadPool decoders;
         decoders.setMaxThreadCount(4);
-        const auto probePath = hasDuration() ? QString{} : url.toLocalFile();
-        decoders.start([pipe = m_pipe, ffmpeg, args, stride = format.bytesPerFrame(), probePath] {
-            pipe->run(ffmpeg, args, stride, probePath);
-        });
+        decoders.setThreadPriority(QThread::HighPriority);
+        BackgroundWork::prioritizeAudio();
+        decoders.start([pipe = m_pipe, request] { pipe->run(request); });
         return;
     }
 

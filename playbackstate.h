@@ -9,7 +9,9 @@ struct AudioOutputStatistics {
     qint64 processedUs = 0;
     qint64 submittedFrames = 0;
     int sampleRate = 0;
-    quint64 underruns = 0;
+    quint64 underruns = 0, outputErrors = 0;
+    qint64 bufferMs = 0, targetMs = 0, pcmBytes = 0;
+    bool complete = false;
 };
 
 // Value-only notifications cross the audio/UI thread boundary. PCM, decoders,

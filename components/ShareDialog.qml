@@ -74,7 +74,7 @@ Dialog {
                     "Paste the copied file into a chat or file manager. Saved copies include the song’s tags and embedded artwork."
                 color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
-            BusyIndicator { visible: root.sharing.busy; running: root.sharing.busy; Layout.alignment: Qt.AlignHCenter }
+            BusyIndicator { visible: root.sharing.busy; running: Theme.uiActive && root.sharing.busy; Layout.alignment: Qt.AlignHCenter }
         }
     }
 }

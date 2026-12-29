@@ -19,10 +19,12 @@ Published packages are available from [Releases](https://github.com/red-outrunne
   dynamic `taglib:x64-windows` package. Install this package in vcpkg and set
   `VCPKG_ROOT` to the vcpkg folder. Ensure the selected Qt SDK is discoverable
   through `CMAKE_PREFIX_PATH`.
-- `ffmpeg` and `ffprobe` on PATH for the metadata/audio integration tests.
-  End users can play supported formats using Qt's deployed multimedia backend
-  without the standalone FFmpeg executable. Pitch-preserving speed and
-  loudness analysis use `ffmpeg`, and embedded chapters use `ffprobe`.
+- FFmpeg development headers, import libraries and matching DLLs. Install the
+  [vcpkg FFmpeg port](https://github.com/microsoft/vcpkg/blob/master/ports/ffmpeg/vcpkg.json)
+  with `ffmpeg[core,avcodec,avfilter,avformat,swresample]:x64-windows`. Use a
+  build with the optional Chromaprint muxer for audio fingerprint matching.
+- The metadata and audio integration tests use `ffmpeg` and `ffprobe` on PATH.
+  The player itself uses the shared libraries directly.
 
 Use matching MSVC Qt and TagLib libraries with the same architecture. Native
 Windows media controls use the Windows SDK's C++/WinRT interfaces. The included

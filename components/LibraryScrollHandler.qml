@@ -8,7 +8,7 @@ WheelHandler {
     required property Flickable view
     parent: view
     target: null
-    enabled: view.interactive && view.visible
+    enabled: Theme.uiActive && view.interactive && view.visible
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
     property double lastWheelTime: 0
     property int wheelBurst: 0

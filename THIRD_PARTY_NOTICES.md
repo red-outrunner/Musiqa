@@ -34,8 +34,8 @@ Musica does not modify TagLib.
 
 ## FFmpeg and system multimedia libraries
 
-When installed, Musica can launch the system’s `ffmpeg` executable to decode
-audio. Qt Multimedia may also use FFmpeg and platform multimedia plugins.
+Musica links FFmpeg shared libraries for local playback, audio analysis and
+embedded chapters. Qt Multimedia may also use FFmpeg and platform plugins.
 FFmpeg builds have different LGPL/GPL licensing options depending on enabled
 components. No FFmpeg executable or library is included in this source tree.
 

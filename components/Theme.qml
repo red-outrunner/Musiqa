@@ -4,6 +4,7 @@ import MusicPlayer 1.0
 
 QtObject {
     id: root
+    property bool uiActive: true
     readonly property DisplaySettings preferences: DisplaySettings { objectName: "displayPreferences" }
     readonly property var cache: ArtworkCache
     readonly property bool light: preferences.theme === "light" || preferences.theme === "boho"

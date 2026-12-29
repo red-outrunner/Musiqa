@@ -30,6 +30,7 @@ class TrackListModel : public QObject
     Q_PROPERTY(int favoriteCount READ favoriteCount NOTIFY tracksChanged)
     Q_PROPERTY(QVariantList shelfAlbums READ shelfAlbums NOTIFY tracksChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
+    Q_PROPERTY(QVariantMap lastScan READ lastScan NOTIFY scanProgressChanged)
     Q_PROPERTY(QString scanStatus READ scanStatus NOTIFY scanProgressChanged)
     Q_PROPERTY(int metadataFailures READ metadataFailures NOTIFY scanProgressChanged)
     Q_PROPERTY(QUrl musicFolder READ musicFolder CONSTANT)
@@ -88,6 +89,7 @@ public:
     int trackCount() const { return m_workingSetLoaded ? m_tracks.size() : m_databaseTrackCount; }
     int favoriteCount() const;
     QVariantList shelfAlbums() const;
+    QVariantMap lastScan() const { return m_lastScan; }
     bool scanning() const { return m_scanning || m_indexing; }
     QString scanStatus() const;
     int metadataFailures() const { return m_failed; }
@@ -269,7 +271,8 @@ private:
     bool m_resumeIndexing = false;
     QString m_metadataUrl;
     QVariantMap m_metadataChanges;
-    QFutureWatcher<QVariantList> m_scanWatcher;
+    QVariantMap m_lastScan;
+    QFutureWatcher<QVariantMap> m_scanWatcher;
     QFutureWatcher<QVariantList> m_openWatcher;
     QList<QVariantMap> m_openFileRequests;
     QVariantMap m_activeOpenRequest;

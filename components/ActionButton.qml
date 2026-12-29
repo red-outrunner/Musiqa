@@ -22,7 +22,7 @@ Button {
         border.color: root.visualFocus ? (root.primary ? Theme.text : Theme.accent) : Theme.border
         Behavior on color {
             ColorAnimation {
-                duration: Theme.preferences.reduceEffects ? 0 : 120
+                duration: !Theme.uiActive || Theme.preferences.reduceEffects ? 0 : 120
             }
         }
     }

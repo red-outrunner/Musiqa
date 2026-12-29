@@ -34,7 +34,7 @@ Button {
         border.color: root.surfaceColor.a > 0 ? Theme.text : Theme.accent
         Behavior on color {
             ColorAnimation {
-                duration: Theme.preferences.reduceEffects ? 0 : 120
+                duration: !Theme.uiActive || Theme.preferences.reduceEffects ? 0 : 120
             }
         }
     }

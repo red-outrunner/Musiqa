@@ -93,6 +93,17 @@ QImage blurCover(QImage image, int radius)
 
 QImage ArtworkProvider::requestImage(const QString &id, QSize *size, const QSize &requested)
 {
+    const auto cached = [&](const QString &key, auto make) {
+        {
+            QMutexLocker lock(&m_memory->mutex);
+            if (const auto *entry = m_memory->images.object(key)) return *entry;
+        }
+        auto image = make();
+        QMutexLocker lock(&m_memory->mutex);
+        if (!image.isNull() && m_memory->images.maxCost())
+            m_memory->images.insert(key, new QImage(image), (image.sizeInBytes() + 1023) / 1024);
+        return image;
+    };
     if (id.startsWith("backdrop/")) {
         const int blur = qBound(0, id.section('/', 1, 1).toInt(), 100);
         const auto source = id.section('/', 2);
@@ -106,13 +117,14 @@ QImage ArtworkProvider::requestImage(const QString &id, QSize *size, const QSize
         // large shapes. The sliding window keeps the work bounded at full blur.
         const double strength = blur / 100.0;
         const int radius = qMax(1, qRound(edge * strength * (0.06 + 0.38 * strength)));
-        return blurCover(image, radius);
+        const auto key = QStringLiteral("blur/%1/%2").arg(image.cacheKey()).arg(radius);
+        return cached(key, [&] { return blurCover(image, radius); });
     }
     if (id.startsWith("print/")) {
         const auto name = QUrl::fromPercentEncoding(id.mid(6).toUtf8());
         const int edge = qBound(64, requested.width(), 1024);
         if (size) *size = QSize(edge, edge);
-        return albumPrint(name, edge);
+        return cached(id + "/" + QString::number(edge), [&] { return albumPrint(name, edge); });
     }
     const QUrl url(QUrl::fromPercentEncoding(id.section('?', 0, 0).toUtf8()));
     if (!url.isLocalFile() && url.scheme() != "qrc") return {};
@@ -155,13 +167,13 @@ QImage ArtworkProvider::requestImage(const QString &id, QSize *size, const QSize
     }
     if (size) *size = image.size();
     QMutexLocker lock(&m_memory->mutex);
-    m_memory->images.insert(key, new QImage(image), qMax<qint64>(1, image.sizeInBytes() / 1024));
+    if (m_memory->images.maxCost()) m_memory->images.insert(key, new QImage(image), (image.sizeInBytes() + 1023) / 1024);
     return image;
 }
 CacheManager::CacheManager(QObject *parent)
     : QObject(parent), m_settings(QFileInfo(QSettings().fileName()).absoluteDir().filePath("cache.ini"), QSettings::IniFormat)
 {
-    m_memoryLimit = qBound(8, m_settings.value("memoryMiB", 32).toInt(), 256);
+    m_memoryLimit = qBound(0, m_settings.value("memoryMiB", 32).toInt(), 256);
     m_diskLimit = qBound(32, m_settings.value("diskMiB", 128).toInt(), 2048);
     m_memory->images.setMaxCost(m_memoryLimit * 1024);
     m_memory->diskLimitMiB = m_diskLimit;
@@ -176,7 +188,7 @@ CacheManager::~CacheManager() { if (m_worker.isRunning()) m_worker.waitForFinish
 int CacheManager::memoryKiB() const { QMutexLocker lock(&m_memory->mutex); return m_memory->images.totalCost(); }
 void CacheManager::setMemoryLimitMiB(int value)
 {
-    value = qBound(8, value, 256); if (value == m_memoryLimit) return;
+    value = qBound(0, value, 256); if (value == m_memoryLimit) return;
     m_memoryLimit = value;
     { QMutexLocker lock(&m_memory->mutex); m_memory->images.setMaxCost(value * 1024); }
     m_settings.setValue("memoryMiB", value); emit limitsChanged(); emit statisticsChanged();

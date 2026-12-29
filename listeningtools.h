@@ -11,6 +11,7 @@ class PlaybackEngine;
 class ListeningTools : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(bool canAnalyze READ canAnalyze NOTIFY analysisChanged)
     Q_PROPERTY(bool hasFfmpeg READ hasFfmpeg CONSTANT)
     Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY processingChanged)
     Q_PROPERTY(bool skipSilence READ skipSilence WRITE setSkipSilence NOTIFY processingChanged)
@@ -25,7 +26,9 @@ class ListeningTools : public QObject
 public:
     explicit ListeningTools(PlaybackEngine *player);
     ~ListeningTools() override;
-    bool hasFfmpeg() const { return !m_ffmpeg.isEmpty(); }
+    void setOnBattery(bool battery);
+    bool canAnalyze() const;
+    bool hasFfmpeg() const { return m_tempoAvailable; }
     double speed() const { return m_speed; }
     bool skipSilence() const { return m_skip; }
     bool resumeLongTracks() const { return m_resume; }
@@ -69,7 +72,7 @@ private:
     void updateProcessing();
     PlaybackEngine *m_player;
     QSettings m_settings;
-    QString m_ffmpeg;
+    bool m_tempoAvailable;
     double m_speed = 1;
     bool m_skip = false, m_resume = true, m_profiles = false, m_ready = false, m_restoring = false;
     qint64 m_a = -1, m_b = -1;
@@ -80,6 +83,6 @@ private:
     QString m_chapterStatus, m_analysisStatus;
     QFutureWatcher<QVariantMap> *m_chapterReader = nullptr;
     QFutureWatcher<QVariantMap> m_analysis;
-    bool m_analyzing = false;
+    bool m_onBattery = false, m_analyzing = false;
     int m_total = 0, m_done = 0, m_failed = 0, m_measured = 0;
 };

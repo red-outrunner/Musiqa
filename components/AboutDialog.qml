@@ -35,7 +35,7 @@ Dialog {
             }
             Text { text: "Free software · GPL-3.0-or-later\nContributions and donations are welcome. You can use, modify, and redistribute Musica under the GNU GPL version 3 or later."; color: Theme.secondary; font: Theme.controlFont; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             Text {
-                text: 'Built with <a href="https://doc.qt.io/qt-6/licensing.html">Qt 6</a> (LGPL/GPL) and <a href="https://taglib.org/">TagLib</a> (LGPL/MPL). Audio decoding may use your system’s FFmpeg. Dependency licenses remain their own.<br><br><a href="https://www.gnu.org/licenses/gpl-3.0.html">Read the GNU GPL v3</a>'
+                text: 'Built with <a href="https://doc.qt.io/qt-6/licensing.html">Qt 6</a> (LGPL/GPL) and <a href="https://taglib.org/">TagLib</a> (LGPL/MPL). Audio decoding uses FFmpeg shared libraries. Dependency licenses remain their own.<br><br><a href="https://www.gnu.org/licenses/gpl-3.0.html">Read the GNU GPL v3</a>'
                 textFormat: Text.StyledText
                 color: Theme.muted; linkColor: Theme.accent; font: Theme.controlFont
                 wrapMode: Text.WordWrap; Layout.fillWidth: true

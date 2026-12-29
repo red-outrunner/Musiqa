@@ -18,6 +18,9 @@ ApplicationWindow {
     minimumHeight: Math.min(440, Math.max(240, Theme.preferences.availableGeometry.height - Theme.dp(48)))
     readonly property var displayPreferences: Theme.preferences
     readonly property bool uiActive: visibility !== Window.Minimized && visibility !== Window.Hidden
+    Binding { target: Theme; property: "uiActive"; value: win.uiActive }
+    Binding { target: player; property: "onBattery"; value: Theme.preferences.onBattery }
+    Binding { target: library.maintenance; property: "onBattery"; value: Theme.preferences.onBattery }
     readonly property bool narrowLayout: width < Theme.dp(1000)
     readonly property bool shortLayout: height < Theme.dp(700)
     Component.onCompleted: {
@@ -1181,7 +1184,11 @@ ApplicationWindow {
         coverClickTimeout.stop();
         leaveFullscreenNowPlaying();
     }
-    onCurrentTrackChanged: Theme.preferences.setArtwork(currentTrack && currentTrack.artwork ? currentTrack.artwork : "")
+    function refreshArtworkAccent() {
+        if (uiActive) Theme.preferences.setArtwork(currentTrack && currentTrack.artwork ? currentTrack.artwork : "");
+    }
+    onUiActiveChanged: refreshArtworkAccent()
+    onCurrentTrackChanged: refreshArtworkAccent()
     onShuffleEnabledChanged: {
         sessionSave.restart();
         if (restoringSession || !queueSource.length)
@@ -1730,6 +1737,7 @@ ApplicationWindow {
         Component.onCompleted: tools.activateProfile()
         audioOutput.volume: library.volume
         audioOutput.muted: win.muted
+        uiSuspended: !win.uiActive
         economyMode: Theme.preferences.batterySaverActive
         pauseOnDisconnect: Theme.preferences.pauseOnDisconnect
         onOutputInterrupted: { win.persistSession(); win.showToast("Audio output disconnected. Playback paused."); }
@@ -3475,7 +3483,7 @@ ApplicationWindow {
         visible: active && !win.focusListening
         enabled: win.nowPlayingOpen && !win.focusListening
         Behavior on opacity {
-            enabled: !Theme.preferences.reduceEffects
+            enabled: win.uiActive && !Theme.preferences.reduceEffects
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
         }
         transform: Translate { y: win.fullscreenNowPlaying ? 0 : (1 - nowPlayingLoader.opacity) * Theme.dp(14) }
@@ -3609,7 +3617,7 @@ ApplicationWindow {
         visible: !win.nowPlayingOpen
         opacity: win.nowPlayingOpen ? 0 : 1
         Behavior on opacity {
-            enabled: !Theme.preferences.reduceEffects
+            enabled: win.uiActive && !Theme.preferences.reduceEffects
             NumberAnimation { duration: 125; easing.type: Easing.OutCubic }
         }
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }

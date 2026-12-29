@@ -1,8 +1,8 @@
 #include "librarymaintenance.h"
 #include "tracklibrary.h"
 #include <QFileInfo>
-#include <QProcess>
-#include <QStandardPaths>
+#include "integrateddecoder.h"
+#include "backgroundwork.h"
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <cstring>
@@ -33,9 +33,8 @@ void LibraryMaintenance::cancelFingerprints()
 
 bool LibraryMaintenance::findFingerprints()
 {
-    if (!available()) return false;
-    const auto binary = QStandardPaths::findExecutable("ffmpeg");
-    if (binary.isEmpty()) { emit error(tr("Install FFmpeg with Chromaprint support.")); return false; }
+    if (m_onBattery || !available()) return false;
+    if (!IntegratedDecoder::hasFingerprint()) { emit error(tr("The installed FFmpeg libraries lack Chromaprint support.")); return false; }
     const auto tracks = m_library->tracks();
     m_cancel = std::make_shared<std::atomic_bool>(false);
     const auto cancel = m_cancel;
@@ -43,7 +42,7 @@ bool LibraryMaintenance::findFingerprints()
     m_duplicates.clear();
     emit duplicateGroupsChanged();
     setStatus(tr("Comparing audio fingerprints locally…"));
-    m_worker.setFuture(QtConcurrent::run([tracks, cancel, binary] {
+    m_worker.setFuture(QtConcurrent::run(BackgroundWork::pool(), [tracks, cancel] {
         struct Group { Signature key; QVariantList tracks; };
         QMultiMap<qint64, Group> clusters;
         int skipped = 0;
@@ -52,18 +51,11 @@ bool LibraryMaintenance::findFingerprints()
             const auto t = value.toMap();
             const auto path = QUrl(t["fileUrl"].toString()).toLocalFile();
             if (path.isEmpty() || !QFileInfo(path).isFile()) { ++skipped; continue; }
-            QProcess proc;
-            proc.start(binary, {"-nostdin", "-loglevel", "error", "-threads", "1", "-i", path,
-                "-map", "0:a:0", "-t", "120", "-ac", "1", "-ar", "11025", "-f", "chromaprint",
-                "-fp_format", "raw", "pipe:1"});
-            for (int i = 0; i < 600 && !cancel->load() && proc.state() != QProcess::NotRunning; ++i)
-                proc.waitForFinished(100);
-            if (proc.state() != QProcess::NotRunning) { proc.kill(); proc.waitForFinished(1500); }
+            const auto match = IntegratedDecoder::run({path, 11025, 1, IntegratedDecoder::Task::Fingerprint},
+                [cancel] { return cancel->load(); });
             if (cancel->load()) return QVariantMap{{"canceled", true}};
-            const auto data = proc.readAllStandardOutput();
-            if (proc.exitCode() || data.size() < 96 || data.size() % 4) {
-                if (proc.readAllStandardError().contains("chromaprint"))
-                    return QVariantMap{{"error", QStringLiteral("This FFmpeg build needs the Chromaprint muxer.")}};
+            const auto &data = match.fingerprint;
+            if (!match.error.isEmpty() || data.size() < 96 || data.size() % 4) {
                 ++skipped;
                 continue;
             }

@@ -58,7 +58,7 @@ Popup {
             }
             Label {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap
-                text: root.tools.hasFfmpeg ? "Pitch stays the same. Speed resets when Musica closes." : "Install FFmpeg to change speed while preserving pitch."
+                text: root.tools.hasFfmpeg ? "Pitch stays the same. Speed resets when Musica closes." : "The installed audio library lacks the atempo filter."
                 font: Theme.controlFont; color: Theme.secondary
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
@@ -75,17 +75,17 @@ Popup {
                     loopTools: root.tools
                     Layout.fillWidth: true
                     enabled: root.player.seekable
-                    value: root.visible ? root.player.position : 0
+                    value: Theme.uiActive && root.visible ? root.player.position : 0
                     to: Math.max(1, root.player.duration)
                     onValueRequested: target => root.player.position = target
                 }
-                Label { text: root.stamp(root.visible ? root.player.position : 0); color: Theme.text; font: Theme.controlFont }
+                Label { text: root.stamp(Theme.uiActive && root.visible ? root.player.position : 0); color: Theme.text; font: Theme.controlFont }
             }
             RowLayout {
                 Layout.fillWidth: true
                 ActionButton {
                     objectName: "markLoopA"; text: "Set A"; primary: false
-                    enabled: root.player.seekable && root.player.position <= root.player.duration - 250
+                    enabled: Theme.uiActive && root.visible && root.player.seekable && root.player.position <= root.player.duration - 250
                     onClicked: root.tools.markA(root.player.position)
                 }
                 Label { text: root.stamp(root.tools.loopA); color: Theme.secondary; font: Theme.controlFont }
@@ -96,7 +96,7 @@ Popup {
                 Layout.fillWidth: true
                 ActionButton {
                     objectName: "markLoopB"; text: "Set B"
-                    enabled: root.tools.loopA >= 0 && root.player.position >= root.tools.loopA + 250
+                    enabled: Theme.uiActive && root.visible && root.tools.loopA >= 0 && root.player.position >= root.tools.loopA + 250
                     onClicked: root.tools.markB(root.player.position)
                 }
                 Label { text: root.stamp(root.tools.loopB); color: Theme.secondary; font: Theme.controlFont }

@@ -1,8 +1,10 @@
 #include "waveform.h"
 #include <QDateTime>
 #include <QFileInfo>
-#include <QProcess>
-#include <QStandardPaths>
+#include "integrateddecoder.h"
+#include "backgroundwork.h"
+#include <QtConcurrentRun>
+#include <QElapsedTimer>
 #include <cmath>
 #include <cstring>
 
@@ -13,18 +15,7 @@ Waveform::Waveform(QObject *parent) : QObject(parent)
     connect(&m_refresh, &QTimer::timeout, this, &Waveform::levelsChanged);
 }
 
-Waveform::~Waveform()
-{
-    // Cancellation during playback is asynchronous. On shutdown, also reap
-    // any process killed just before the event loop stopped.
-    for (auto *process : findChildren<QProcess *>(QString(), Qt::FindDirectChildrenOnly)) {
-        process->disconnect(this);
-        if (process->state() != QProcess::NotRunning) {
-            process->kill();
-            process->waitForFinished(1000);
-        }
-    }
-}
+Waveform::~Waveform() { if (m_job) m_job->cancel(); }
 
 void Waveform::measure(QByteArray &levels, const char *pcm, int frames, int channels, qint64 start, qint64 length)
 {
@@ -92,59 +83,54 @@ QVariantList Waveform::levels() const
 
 bool Waveform::available() const
 {
-    return m_source.isLocalFile() && m_duration > 0 && !QStandardPaths::findExecutable("ffmpeg").isEmpty();
+    return !m_onBattery && m_source.isLocalFile() && m_duration > 0;
 }
 
 void Waveform::generate()
 {
     if (scanning() || complete() || !available()) return;
-    m_process = new QProcess(this);
-    m_process->setStandardErrorFile(QProcess::nullDevice());
-    connect(m_process, &QProcess::readyReadStandardOutput, this, &Waveform::consume);
-    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) { cancel(); emit failed(); }
+    auto *watcher = m_job = new QFutureWatcher<QByteArray>(this);
+    connect(watcher, &QFutureWatcher<QByteArray>::resultReadyAt, this, [this, watcher](int i) {
+        if (m_job != watcher) return;
+        m_scan = watcher->resultAt(i);
+        publish();
     });
-    connect(m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        consume();
-        const bool success = !code && status == QProcess::NormalExit && !m_scan.isEmpty();
-        if (success) {
-            m_full = m_scan;
-            m_cache.insert(m_key, new QByteArray(m_full));
-        }
-        cancel();
-        if (!success) emit failed();
+    connect(watcher, &QFutureWatcher<QByteArray>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        if (m_job != watcher) return;
+        m_job = nullptr;
+        m_scan.clear();
+        const auto count = watcher->future().resultCount();
+        if (count) m_full = watcher->resultAt(count - 1);
+        if (m_full.isEmpty()) emit failed();
+        else m_cache.insert(m_key, new QByteArray(m_full));
+        emit statusChanged();
+        emit levelsChanged();
     });
-    // Only an explicit request starts this bounded-rate, mono analysis pass.
-    m_process->start(QStandardPaths::findExecutable("ffmpeg"),
-        {"-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1", "-readrate", "40",
-         "-i", m_source.toLocalFile(), "-vn", "-ac", "1", "-ar", "8000", "-f",
-         QSysInfo::ByteOrder == QSysInfo::LittleEndian ? "f32le" : "f32be", "pipe:1"}, QIODevice::ReadOnly);
+    watcher->setFuture(QtConcurrent::run(BackgroundWork::pool(),
+        [path = m_source.toLocalFile(), length = m_duration * 8](QPromise<QByteArray> &job) {
+            QByteArray levels;
+            qint64 read = 0;
+            QElapsedTimer clock;
+            clock.start();
+            const auto result = IntegratedDecoder::run({path, 8000, 1, IntegratedDecoder::Task::Waveform},
+                [&job] { return job.isCanceled(); }, [&](const char *data, int count, qint64) {
+                    measure(levels, data, count, 1, read, length);
+                    read += count;
+                    if (clock.elapsed() >= 300) { job.addResult(levels); clock.restart(); }
+                    return !job.isCanceled();
+                });
+            job.addResult(result.error.isEmpty() ? levels : QByteArray());
+        }));
     emit statusChanged();
-}
-
-void Waveform::consume()
-{
-    m_pending += m_process->readAllStandardOutput();
-    const int count = int(m_pending.size() / sizeof(float));
-    if (!count) return;
-    measure(m_scan, m_pending.constData(), count, 1, m_read, m_duration * 8);
-    m_read += count;
-    m_pending.remove(0, count * sizeof(float));
-    publish();
 }
 
 void Waveform::cancel()
 {
-    if (!m_process) return;
-    m_process->disconnect(this);
-    if (m_process->state() != QProcess::NotRunning) {
-        connect(m_process, &QProcess::finished, m_process, &QObject::deleteLater);
-        m_process->kill();
-    } else m_process->deleteLater();
-    m_process = nullptr;
-    m_read = 0;
+    if (!m_job) return;
+    m_job->cancel();
+    m_job = nullptr;
     m_scan.clear();
-    m_pending.clear();
     emit statusChanged();
     emit levelsChanged();
 }

@@ -90,7 +90,7 @@ Dialog {
         }
         RowLayout {
             visible: root.busy
-            BusyIndicator { running: root.busy; Layout.preferredWidth: Theme.dp(24); Layout.preferredHeight: Theme.dp(24) }
+            BusyIndicator { running: Theme.uiActive && root.busy; Layout.preferredWidth: Theme.dp(24); Layout.preferredHeight: Theme.dp(24) }
             Text { text: (root.ready ? "Saving and verifying " : "Reading tags ") + root.completed + " / " + root.urls.length + "…"; color: Theme.accent; font: Theme.controlFont; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         }
         ScrollView {

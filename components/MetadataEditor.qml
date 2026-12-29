@@ -121,7 +121,7 @@ Dialog {
         Text { text: "Save tags and artwork inside the audio file. They travel with the song to other machines and players. Online cover search is optional."; color: Theme.secondary; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12); wrapMode: Text.WordWrap; Layout.fillWidth: true }
         RowLayout {
             visible: root.busy
-            BusyIndicator { running: root.busy; Layout.preferredWidth: Theme.dp(24); Layout.preferredHeight: Theme.dp(24) }
+            BusyIndicator { running: Theme.uiActive && root.busy; Layout.preferredWidth: Theme.dp(24); Layout.preferredHeight: Theme.dp(24) }
             Text { text: root.ready ? "Writing and verifying the audio file…" : "Reading the song's tags…"; color: Theme.accent; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12); Layout.fillWidth: true }
         }
         Text { visible: root.ready && !root.initial.writable; text: "This song or its folder is read-only."; color: Theme.danger; font.family: Theme.preferences.fontFamily; font.pointSize: Theme.textSize(12); Layout.fillWidth: true }

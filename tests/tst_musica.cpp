@@ -774,6 +774,14 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(window.grabWindow().pixelColor(40, 40), QColor("#2255ee"), 3000);
         QCOMPARE(warnings.size(), 0);
         CacheManager manager; manager.setMemoryLimitMiB(8); QCOMPARE(manager.memoryLimitMiB(), 8);
+        ArtworkProvider limited(manager.memory());
+        QVERIFY(!limited.requestImage("print/test", nullptr, QSize(384,384)).isNull());
+        QVERIFY(manager.memoryKiB() > 0);
+        manager.setMemoryLimitMiB(0);
+        QCOMPARE(manager.memoryKiB(), 0);
+        QVERIFY(!limited.requestImage("backdrop/65/print/test", nullptr, {}).isNull());
+        QCOMPARE(manager.memoryKiB(), 0);
+        manager.setMemoryLimitMiB(8);
         QSignalSpy revisions(&manager, &CacheManager::revisionChanged);
         manager.clearThumbnails(); QTRY_VERIFY(revisions.size() > 0); QVERIFY(!manager.busy());
         QCOMPARE(manager.memoryKiB(), 0);
@@ -1772,6 +1780,36 @@ private slots:
         albums.setSearch(QString());
         QCOMPARE(albums.count(), 300);
         QCOMPARE(albums.get(299).value("id").toString(), QStringLiteral("299"));
+    }
+
+    void incrementalScanReusesSongsAndNoticesFolderArtwork()
+    {
+        const auto root = m_temp.filePath("incremental");
+        const auto a = root + "/one/a.wav", b = root + "/two/b.wav";
+        QVERIFY(writeWave(a, 1, "First", "One"));
+        QVERIFY(writeWave(b, 1, "Second", "Two"));
+        QSettings config(m_temp.filePath("incremental.ini"), QSettings::IniFormat);
+        config.setValue("library/folders", QStringList{root});
+        config.sync();
+        TrackListModel library(config.fileName(), true);
+        QTRY_VERIFY_WITH_TIMEOUT(!library.scanning(), 8000);
+        QCOMPARE(library.lastScan()["updated"].toInt(), 2);
+        QSignalSpy changed(&library, &TrackListModel::tracksChanged);
+        library.rescan(); QTRY_VERIFY(!library.scanning());
+        QCOMPARE(library.lastScan()["reused"].toInt(), 2);
+        QCOMPARE(changed.size(), 0);
+        QImage cover(64,64,QImage::Format_RGB32); cover.fill(Qt::red);
+        QVERIFY(cover.save(root + "/one/cover.png"));
+        library.rescan(); QTRY_VERIFY(!library.scanning());
+        QCOMPARE(library.lastScan()["reused"].toInt(), 1);
+        QVERIFY(!library.trackForUrl(QUrl::fromLocalFile(a).toString())["artwork"].toString().isEmpty());
+        QVERIFY(QFile::remove(b));
+        QVERIFY(writeWave(a, 2, "Changed", "One"));
+        library.rescan(); QTRY_VERIFY(!library.scanning());
+        QCOMPARE(library.lastScan()["updated"].toInt(), 1);
+        QCOMPARE(library.lastScan()["removed"].toInt(), 1);
+        QCOMPARE(library.trackCount(), 1);
+        QCOMPARE(library.trackForUrl(QUrl::fromLocalFile(a).toString())["artist"].toString(), QString("Changed"));
     }
 
     void albumIdentityAndFailedMetadataStayStable()

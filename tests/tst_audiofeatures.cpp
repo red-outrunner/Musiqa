@@ -11,6 +11,8 @@
 
 #include "equalizer.h"
 #include "waveform.h"
+#include "integrateddecoder.h"
+#include "appdiagnostics.h"
 #include "listeningtools.h"
 #include <QStandardPaths>
 #include "lyricsdocument.h"
@@ -75,6 +77,47 @@ private slots:
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
     }
     void init() { QSettings().clear(); }
+    void nativePlaybackWithoutExecutablesAndBatteryCancellation()
+    {
+        const auto path = m_settings.filePath("native.wav");
+        QVERIFY(makeWave(path));
+        const auto url = QUrl::fromLocalFile(path);
+        const auto oldPath = qgetenv("PATH");
+        auto restore = qScopeGuard([oldPath] { qputenv("PATH", oldPath); });
+        qputenv("PATH", m_settings.path().toUtf8());
+        AppDiagnostics diagnostics;
+        PlaybackEngine player;
+        player.setSource(url);
+        QTRY_VERIFY_WITH_TIMEOUT(player.audioDiagnostics()["bufferMs"].toInt() > 0, 5000);
+        QTRY_VERIFY(player.audioDiagnostics()["complete"].toBool());
+        const auto data = player.audioDiagnostics();
+        QCOMPARE(data["bufferMs"].toInt(), 1000);
+        QVERIFY(data["pcmBytes"].toLongLong() >= 48000 * 4);
+        QCOMPARE(data["interruptions"].toInt(), 0);
+        diagnostics.refresh();
+        if (IntegratedDecoder::threadCpuNs() > 0) QVERIFY(diagnostics.decoderCpuPercent() > 0);
+        player.setWaveformEnabled(true);
+        auto *wave = qobject_cast<Waveform *>(player.waveform());
+        auto *tools = qobject_cast<ListeningTools *>(player.tools());
+        QVERIFY(wave->available());
+        wave->generate();
+        tools->analyze({url.toString()});
+        QVERIFY(wave->scanning() && tools->analyzing());
+        player.setOnBattery(true);
+        QTRY_VERIFY(!tools->analyzing());
+        QVERIFY(!wave->scanning() && !wave->available());
+        wave->generate();
+        tools->analyze({url.toString()});
+        QVERIFY(!wave->scanning() && !tools->analyzing());
+        player.setOnBattery(false);
+        QVERIFY(wave->available() && !tools->analyzing());
+        player.setUiSuspended(true);
+        player.setPosition(500);
+        player.setUiSuspended(false);
+        QCOMPARE(player.position(), 500);
+        QCOMPARE(player.audioDiagnostics()["bufferMs"].toInt(), 500);
+    }
+
     void batterySaverThrottlesNotificationsAndKeepsListeningBoundaries()
     {
         PlaybackWorker worker;
@@ -159,7 +202,7 @@ private slots:
         const auto result = mixer.render(48000);
         QVERIFY(qAbs(result.pcm.size() / 4 - 25920) < 10);
         QCOMPARE(result.pcm.mid(11000 * 4, 3000 * 4), QByteArray(3000 * 4, 0));
-        if (QStandardPaths::findExecutable("ffmpeg").isEmpty()) return;
+        QVERIFY(IntegratedDecoder::hasTempo());
         PcmTrack fast(url, format); fast.speed = 1.5; fast.decode();
         QTRY_VERIFY_WITH_TIMEOUT(fast.complete, 7000);
         QVERIFY(qAbs(fast.mediaTime(fast.frames()) - 1000) < 65);
@@ -427,7 +470,7 @@ private slots:
         track.seekTo(70 * rate);
         track.seekTo(85 * rate);
         track.seekTo(65 * rate);
-        // The Qt-only backend must read and discard the prefix on seeks.
+        // Only the final seek may supply samples.
         QTRY_VERIFY_WITH_TIMEOUT(track.contains(65 * rate), 20000);
         QCOMPARE(track.firstFrame(), 65 * rate);
         checkSample(65);

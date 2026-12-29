@@ -160,7 +160,7 @@ void PlaybackEngine::applySnapshot(const PlaybackSnapshot &state)
     if (state.revision <= m_snapshot.revision) return;
     const auto old = m_snapshot;
     m_snapshot = state;
-    if (m_waveformEnabled) m_waveform->update(state.source, state.duration, state.waveform);
+    if (m_waveformEnabled && (!m_uiSuspended || old.source != state.source)) m_waveform->update(state.source, state.duration, state.waveform);
     m_snapshotAge.start();
     if (old.source != state.source) m_tools->resetLoop();
     if (old.entryId != state.entryId) emit entryIdChanged();
@@ -299,7 +299,7 @@ void PlaybackEngine::updateOutputDevice()
     }
     dispatch([this, selected, interrupted] { if (interrupted) m_worker->pause(); m_worker->setOutputDevice(selected); });
     emit audioOutputChanged();
-    if (interrupted) emit outputInterrupted();
+    if (interrupted) { ++m_disconnects; emit outputInterrupted(); }
 }
 bool PlaybackEngine::shouldPauseForMissingDevice(const QString &active, const QStringList &available, bool playing, bool enabled)
 {
@@ -318,6 +318,31 @@ void PlaybackEngine::setWaveformEnabled(bool enabled)
     dispatch([this, enabled] { m_worker->setWaveformEnabled(enabled); });
     m_settings.setValue("playback/waveformEnabled", enabled);
     emit waveformEnabledChanged();
+}
+
+void PlaybackEngine::setOnBattery(bool battery)
+{
+    if (battery == m_onBattery) return;
+    m_onBattery = battery;
+    m_waveform->setOnBattery(battery);
+    m_tools->setOnBattery(battery);
+    emit powerChanged();
+}
+
+void PlaybackEngine::setUiSuspended(bool hidden)
+{
+    if (m_uiSuspended == hidden) return;
+    m_uiSuspended = hidden;
+    dispatch([this, hidden] { m_worker->setUiSuspended(hidden); });
+    emit uiSuspendedChanged();
+}
+
+QVariantMap PlaybackEngine::audioDiagnostics() const
+{
+    const auto s = outputStatistics();
+    return {{"bufferMs", s.bufferMs}, {"targetMs", s.targetMs}, {"complete", s.complete},
+        {"underruns", s.underruns}, {"interruptions", s.underruns + s.outputErrors + m_disconnects},
+        {"outputErrors", s.outputErrors + m_disconnects}, {"pcmBytes", s.pcmBytes}};
 }
 
 void PlaybackEngine::setEconomyMode(bool enabled)

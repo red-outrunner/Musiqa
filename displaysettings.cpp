@@ -286,7 +286,7 @@ void DisplaySettings::setArtwork(const QUrl &url)
 }
 void DisplaySettings::analyzeArtwork()
 {
-    if (!m_artworkColors || batterySaverActive() || m_artworkUrl.isEmpty() || m_artworkWatcher.isRunning()) return;
+    if (!m_artworkColors || m_onBattery || batterySaverActive() || m_artworkUrl.isEmpty() || m_artworkWatcher.isRunning()) return;
     const auto key = m_artworkUrl.toString();
     if (const auto *color = m_artworkCache.object(key)) { m_artworkAccent = *color; emit appearanceChanged(); return; }
     if (!m_artworkUrl.isLocalFile() && m_artworkUrl.scheme() != "qrc") return;
