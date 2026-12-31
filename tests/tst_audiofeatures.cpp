@@ -86,6 +86,7 @@ private slots:
         auto restore = qScopeGuard([oldPath] { qputenv("PATH", oldPath); });
         qputenv("PATH", m_settings.path().toUtf8());
         AppDiagnostics diagnostics;
+        const auto initialDecoderNs = IntegratedDecoder::totalCpuNs();
         PlaybackEngine player;
         player.setSource(url);
         QTRY_VERIFY_WITH_TIMEOUT(player.audioDiagnostics()["bufferMs"].toInt() > 0, 5000);
@@ -94,8 +95,18 @@ private slots:
         QCOMPARE(data["bufferMs"].toInt(), 1000);
         QVERIFY(data["pcmBytes"].toLongLong() >= 48000 * 4);
         QCOMPARE(data["interruptions"].toInt(), 0);
-        diagnostics.refresh();
-        if (IntegratedDecoder::threadCpuNs() > 0) QVERIFY(diagnostics.decoderCpuPercent() > 0);
+        if (IntegratedDecoder::threadCpuNs() > 0) {
+            // A short PCM decode can finish within a single Windows CPU clock
+            // tick. Accumulate real decoding work until the counter advances.
+            QElapsedTimer timer;
+            timer.start();
+            while (IntegratedDecoder::totalCpuNs() == initialDecoderNs && timer.elapsed() < 2000) {
+                const auto decoded = IntegratedDecoder::run({path, 48000, 2}, [] { return false; });
+                QVERIFY2(decoded.error.isEmpty(), qPrintable(decoded.error));
+            }
+            diagnostics.refresh();
+            QVERIFY(diagnostics.decoderCpuPercent() > 0);
+        }
         player.setWaveformEnabled(true);
         auto *wave = qobject_cast<Waveform *>(player.waveform());
         auto *tools = qobject_cast<ListeningTools *>(player.tools());
