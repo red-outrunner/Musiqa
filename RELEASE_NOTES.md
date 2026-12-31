@@ -13,7 +13,8 @@ An update to Musica, the offline music player by **weo sikho fuzile**.
 Download a built package under **Assets**:
 
 - **Windows 10/11 x64:** extract the entire Windows ZIP and open `bin/musicplayer.exe`. Windows may need the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- **Linux x86_64:** extract the Linux archive and run `Musica` from the extracted folder.
+- **Linux AppImage (x86_64)** — Download the `.AppImage`, allow execution in the file properties, then double-click it.
+- **Linux archive (x86_64)** — If FUSE is unavailable, extract the Linux `.tar.gz` and run `Musica` from the extracted folder.
 
 ARM packages are not included. The source archive matches this release, and `SHA256SUMS.txt` lists the download checksums. See the [README](https://github.com/red-outrunner/Musiqa/blob/v1.1.0/README.md) for the short usage guide.
 

@@ -73,7 +73,9 @@ jobs:
         if: always() && steps.package.outcome == 'success'
         with:
           name: Musica-Linux-x64
-          path: dist/Musica-*-linux-x86_64.tar.gz
+          path: |
+            dist/Musica-*-linux-x86_64.tar.gz
+            dist/Musica-*-x86_64.AppImage
           if-no-files-found: error
       - name: Summarize failures
         if: failure()
@@ -114,8 +116,9 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
           test -n "$(find release-assets -name '*.zip' -print -quit)"
           test -n "$(find release-assets -name '*-linux-x86_64.tar.gz' -print -quit)"
+          test -s "release-assets/Musica-$version-x86_64.AppImage"
           git archive --format=tar.gz --prefix="Musica-$version-source/" HEAD > "release-assets/Musica-$version-source.tar.gz"
-          (cd release-assets && sha256sum *.zip *.tar.gz > SHA256SUMS.txt)
+          (cd release-assets && sha256sum *.zip *.tar.gz *.AppImage > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Musica $version" --notes-file RELEASE_NOTES.md
           gh release upload "$GITHUB_REF_NAME" release-assets/*
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

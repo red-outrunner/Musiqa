@@ -30,4 +30,6 @@ The executable supports `--smoke-test` to load the interface and exit. On machin
 
 The [release workflow](./.github/workflows/release.yml) builds Linux and Windows packages on GitHub. A version tag such as `v1.1.0` must match the version in [CMakeLists.txt](./CMakeLists.txt). Packages are smoke-tested before the workflow publishes a GitHub release with checksums and corresponding application source.
 
-Builds and packages stay out of Git. The Linux package bundles its Qt/QML and TagLib runtime using linuxdeploy; the Windows package uses windeployqt. Dependency notices and source locations are included with the downloads.
+Builds and packages stay out of Git. The Linux job uses linuxdeploy to bundle Qt/QML and TagLib, then packages the same build as a tarball and an AppImage. It runs the AppImage in extract-and-run mode so CI can verify the version and load the interface without FUSE. The Windows package uses windeployqt. Dependency notices and source locations are included with the downloads.
+
+To build an AppImage from an extracted release archive, put the official [appimagetool-x86_64.AppImage](https://github.com/AppImage/appimagetool/releases) and [runtime-x86_64](https://github.com/AppImage/type2-runtime/releases) in a tools directory and make appimagetool executable. Run `bash packaging/linux/appimage.sh /path/to/Musica-1.1.0-linux-x86_64 1.1.0 /path/to/tools` from the repository root. Use a fresh extraction because the script adjusts the launcher and desktop entry in place. The tested AppImage is written to `dist/`.

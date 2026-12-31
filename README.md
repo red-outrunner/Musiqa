@@ -7,7 +7,8 @@ A local music player for your own collection, created by **weo sikho fuzile**. P
 ## Download and open
 
 - **Windows 10/11, Intel or AMD 64-bit:** download the Windows ZIP, extract the whole folder, then open `bin/musicplayer.exe`. Keep the DLLs and folders beside it. Install the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) if Windows asks for it.
-- **Linux, Intel or AMD 64-bit:** download the Linux archive, extract it, and run `./Musica` inside the extracted folder. See [building from source](./BUILDING.md) if you prefer to compile it yourself.
+- **Linux AppImage (x86_64)** — Download the `.AppImage`, allow execution in the file properties, then double-click it. From a terminal in the download folder, run `chmod +x Musica-1.1.0-x86_64.AppImage` and then `./Musica-1.1.0-x86_64.AppImage`.
+- **Linux archive (x86_64)** — If FUSE is unavailable, extract the Linux `.tar.gz` and run `./Musica` inside the extracted folder. See [building from source](./BUILDING.md) if you prefer to compile it yourself.
 
 Choose a built package under **Assets**. The automatic “Source code” downloads are for developers. ARM builds are not provided yet.
 

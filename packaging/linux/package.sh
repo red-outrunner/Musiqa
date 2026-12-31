@@ -47,3 +47,12 @@ env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH \
     XDG_CACHE_HOME="$RUNNER_TEMP/musica-package-cache" \
     "$package_dir/Musica" --smoke-test
 tar -C dist -czf "dist/$package_name.tar.gz" "$package_name"
+
+curl --fail --location --retry 3 \
+    https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage \
+    --output "$tools_dir/appimagetool-x86_64.AppImage"
+curl --fail --location --retry 3 \
+    https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 \
+    --output "$tools_dir/runtime-x86_64"
+chmod +x "$tools_dir/appimagetool-x86_64.AppImage"
+bash packaging/linux/appimage.sh "$package_dir" "$version" "$tools_dir"
