@@ -6,6 +6,8 @@ Install the FFmpeg shared libraries and matching development headers for `libavf
 
 ## Linux
 
+The release build uses Ubuntu 24.04 and FFmpeg 6.1. Use FFmpeg 6.1 or newer for loudness analysis. Older versions such as 4.4 only log the ReplayGain measurements.
+
 Install a C++17 compiler, CMake 3.21+, a supported generator, Qt 6.3+ development packages, and TagLib 2+. Required Qt modules are Core, Gui, Qml, Quick, QuickControls2, Multimedia, Concurrent, Sql, Network, and DBus. Runtime packages must include the SQLite SQL driver, Qt Quick Controls/Dialogs, and the SVG image plugin.
 
 Use CMake's `release` configure preset, or an equivalent Release configuration. Build `musicplayer`; build the default target to include tests. The executable is normally `build/musicplayer`.

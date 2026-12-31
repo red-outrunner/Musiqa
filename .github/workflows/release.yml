@@ -14,7 +14,9 @@ concurrency:
 
 jobs:
   linux:
-    runs-on: ubuntu-22.04
+    # FFmpeg 6.1 exposes the replaygain filter's track_gain and track_peak
+    # options. Ubuntu 22.04's FFmpeg 4.4 only prints them to the log.
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +43,7 @@ jobs:
         id: taglib
         with:
           path: ${{ runner.temp }}/taglib
-          key: taglib-2.1.1-shared-ubuntu-22.04-x64
+          key: taglib-2.1.1-shared-ubuntu-24.04-x64
       - name: Build TagLib
         if: steps.taglib.outputs.cache-hit != 'true'
         run: |
