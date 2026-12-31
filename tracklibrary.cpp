@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "tracklibrary.h"
 #include "librarystudio.h"
 #include "collectionfeatures.h"
@@ -114,7 +115,7 @@ QVariantList scanFiles(const QStringList &folders, const QStringList &files,
             && track.value("size").toLongLong() == info.size();
         const auto savedArt = QUrl(track.value("artwork").toString()).toLocalFile();
         const bool embedded = !savedArt.isEmpty() && QFileInfo(savedArt).absolutePath() == artworkDirectory;
-        const bool lostCover = embedded && !QFileInfo::exists(savedArt);
+        const bool lostCover = (embedded || track.value("embeddedCover").toBool()) && !QFileInfo::exists(savedArt);
         const bool currentTags = track.value("fileTagVersion").toInt() == FileTags::Version
             || (!track.value("metadataError").toString().isEmpty() && track.value("scanTagVersion").toInt() == FileTags::Version);
         if (sameAudio && !lostCover && currentTags && track.value("probed").toBool()
@@ -198,7 +199,7 @@ QVariantList scanFiles(const QStringList &folders, const QStringList &files,
 }
 }
 
-TrackListModel::TrackListModel(QObject *parent) : QObject(parent)
+TrackListModel::TrackListModel(QObject *parent) : QObject(parent), m_settings(StoragePaths::preferences())
 {
     initialize(false);
 }
@@ -230,7 +231,7 @@ void TrackListModel::initialize(bool autoScan)
     m_mostPlayed.setSourceModel(&m_songEntries);
     m_mostPlayed.setPlayedOnly(true);
     m_mostPlayed.setSortKey(QStringLiteral("plays"));
-    m_database = std::make_unique<LibraryDatabase>(m_settings.fileName() + ".library.sqlite");
+    m_database = std::make_unique<LibraryDatabase>(StoragePaths::fileBase(m_settings) + ".library.sqlite");
     connect(m_database.get(), &LibraryDatabase::changed, this, [this] { m_trackLookup.clear(); });
     m_dashboardTimer.setSingleShot(true); m_dashboardTimer.setInterval(1000);
     connect(&m_dashboardTimer, &QTimer::timeout, this, &TrackListModel::historyChanged);
@@ -249,7 +250,7 @@ void TrackListModel::initialize(bool autoScan)
     m_dailyListening = m_settings.value(QStringLiteral("history/days")).toMap();
     m_listeningTotals = m_settings.value(QStringLiteral("history/totals")).toMap();
     m_recentListening = m_settings.value(QStringLiteral("history/recent")).toList();
-    const auto queueFile = m_settings.fileName() + QStringLiteral(".queues.json");
+    const auto queueFile = StoragePaths::fileBase(m_settings) + QStringLiteral(".queues.json");
     m_queueStore = std::make_unique<QueueStore>(queueFile, m_settings.value("player/session").toMap(), !m_settings.value("player/queueStoreInitialized").toBool());
     m_settings.setValue("player/queueStoreInitialized", true);
     const auto savedHistory = m_queueStore->history();
@@ -952,7 +953,7 @@ void TrackListModel::rescan()
     m_scanning = true;
     emit scanningChanged();
     emit scanProgressChanged();
-    const QString artworkDirectory = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/artwork");
+    const QString artworkDirectory = StoragePaths::cacheDirectory() + QStringLiteral("/artwork");
     ensureTracksLoaded();
     m_scanWatcher.setFuture(QtConcurrent::run(BackgroundWork::pool(),
         [previous = m_tracks, folders = m_folders, files = m_files, artworkDirectory] {
@@ -1068,7 +1069,7 @@ void TrackListModel::processOpenRequests()
     for (const auto &folder : folders) for (const auto &entry : collectionTracks("folder", folder)) {
         const auto track = entry.toMap(); cache[track.value("fileUrl").toString()] = track;
     }
-    const auto artworkDirectory = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/artwork");
+    const auto artworkDirectory = StoragePaths::cacheDirectory() + QStringLiteral("/artwork");
     m_openWatcher.setFuture(QtConcurrent::run(scanFiles, folders, files, cache, artworkDirectory, static_cast<int *>(nullptr)));
     emit foldersChanged(); emit openingFilesChanged();
 }
@@ -1158,7 +1159,7 @@ void TrackListModel::finishProbe()
     }
     m_coverGeneration = m_generation;
     m_coverIndex = m_probeIndex;
-    const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/artwork");
+    const QString cacheDir = StoragePaths::cacheDirectory() + QStringLiteral("/artwork");
     m_coverWatcher.setFuture(QtConcurrent::run(BackgroundWork::pool(), [cover, cacheDir, track]() mutable {
         // JPEG encoding and disk I/O must not block touchpad or touch events.
         QByteArray jpeg;

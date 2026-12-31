@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "playbackengine.h"
 #include "playbackworker.h"
 #include "lyricsdocument.h"
@@ -49,7 +50,7 @@ QVariantList curveValues(const QVector<double> &curve)
 QObject *PlaybackEngine::tools() const { return m_tools; }
 QObject *PlaybackEngine::waveform() const { return m_waveform; }
 
-PlaybackEngine::PlaybackEngine(QObject *parent) : QObject(parent), m_controls(this)
+PlaybackEngine::PlaybackEngine(QObject *parent) : QObject(parent), m_controls(this), m_settings(StoragePaths::preferences())
 {
     qRegisterMetaType<PlaybackSnapshot>();
     m_lyrics = new LyricsDocument(this);

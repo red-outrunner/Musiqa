@@ -1,12 +1,12 @@
+#include "storagepaths.h"
 #include "tracklibrary.h"
 #include "filetags.h"
 #include "albumgrouping.h"
 
-#include <QStandardPaths>
 #include <QtConcurrentRun>
 
 namespace {
-QString artworkDirectory() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/artwork"); }
+QString artworkDirectory() { return StoragePaths::cacheDirectory() + QStringLiteral("/artwork"); }
 }
 
 QStringList TrackListModel::metadataSuggestions(const QString &field, const QString &text) const

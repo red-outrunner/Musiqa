@@ -5,6 +5,10 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include "applicationrequests.h"
+#include "storagepaths.h"
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QStandardPaths>
 #include "filetags.h"
 #include "mprisservice.h"
 #include "sharing.h"
@@ -18,6 +22,85 @@ private slots:
         QCoreApplication::setOrganizationName("MusicaPlatformTests");
         QCoreApplication::setApplicationName("Platform");
     }
+    void windowsStorageUsesOneUserFolder()
+    {
+        QTemporaryDir location;
+        QVERIFY(location.isValid());
+        const auto local = location.filePath("Users/Test/AppData/Local");
+        QCOMPARE(StoragePaths::windowsDirectory(local), local + "/Musica");
+        QVERIFY(StoragePaths::windowsDirectory({}).isEmpty());
+        QVERIFY(StoragePaths::windowsDirectory("HKEY_CURRENT_USER/Software").isEmpty());
+        QSettings explicitFile(location.filePath("isolated.ini"), QSettings::IniFormat);
+        QCOMPARE(StoragePaths::fileBase(explicitFile), explicitFile.fileName());
+    }
+
+    void importCopiesCommittedWalPagesWithoutOverwriting()
+    {
+        QTemporaryDir temp; QVERIFY(temp.isValid());
+        const auto old = temp.filePath("HKEY_CURRENT_USER/Software/Musica");
+        const auto target = StoragePaths::windowsDirectory(temp.filePath("AppData/Local"));
+        QVERIFY(QDir().mkpath(old));
+        const auto dbName = QStringLiteral("/Musica.library.sqlite");
+        const auto close = qScopeGuard([] {
+            QSqlDatabase::removeDatabase("previous");
+            QSqlDatabase::removeDatabase("recovered");
+        });
+        auto previous = QSqlDatabase::addDatabase("QSQLITE", "previous");
+        previous.setDatabaseName(old + dbName); QVERIFY(previous.open());
+        QSqlQuery query(previous);
+        QVERIFY(query.exec("PRAGMA journal_mode=WAL"));
+        QVERIFY(query.exec("CREATE TABLE entries (kind TEXT, id TEXT, payload BLOB)"));
+        QVERIFY(query.exec("PRAGMA wal_checkpoint(TRUNCATE)")); query.finish();
+        const auto oldArt = target + "/Musica/cache/artwork";
+        QVERIFY(QDir().mkpath(oldArt));
+        const auto name = QString(64, 'a') + ".jpg";
+        QFile image(oldArt + "/" + name);
+        QVERIFY(image.open(QIODevice::WriteOnly)); image.write("old cover"); image.close();
+        query.prepare("INSERT INTO entries VALUES ('song', 'recent', ?)");
+        query.addBindValue(QJsonDocument(QJsonObject{{"artwork", QUrl::fromLocalFile(image.fileName()).toString()}}).toJson());
+        QVERIFY(query.exec());
+        QVERIFY(QFileInfo(old + dbName + "-wal").size() > 0);
+        auto write = [](const QString &path, const QByteArray &data) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
+        };
+        QVERIFY(write(old + "/Musica.queues.json", "{}"));
+        QVERIFY(write(old + "/display.ini", "theme=black"));
+        QVERIFY(write(old + "/unrelated.txt", "other"));
+        QVERIFY(QDir().mkpath(target));
+        QVERIFY(write(target + "/display.ini", "theme=light"));
+        QVERIFY(!StoragePaths::importLibrary(old, target, "../Musica"));
+        QVERIFY(StoragePaths::importLibrary(old, target, "Musica"));
+        QVERIFY(QFileInfo::exists(old + dbName));
+        QVERIFY(QFileInfo::exists(old + "/Musica.queues.json"));
+        QVERIFY(QFileInfo::exists(target + "/Musica.queues.json"));
+        QVERIFY(!QFileInfo::exists(target + "/unrelated.txt"));
+        QFile display(target + "/display.ini"); QVERIFY(display.open(QIODevice::ReadOnly));
+        QCOMPARE(display.readAll(), QByteArray("theme=light"));
+        auto recovered = QSqlDatabase::addDatabase("QSQLITE", "recovered");
+        recovered.setDatabaseName(target + dbName); QVERIFY(recovered.open());
+        QSqlQuery songs("SELECT id, payload FROM entries", recovered);
+        QVERIFY(songs.next()); QCOMPARE(songs.value(0).toString(), QString("recent"));
+        const auto linked = QJsonDocument::fromJson(songs.value(1).toByteArray()).object()["artwork"].toString();
+        QCOMPARE(QUrl(linked).toLocalFile(), target + "/cache/artwork/" + name);
+        QVERIFY(QFileInfo::exists(QUrl(linked).toLocalFile()));
+        QVERIFY(image.exists());
+        QVERIFY(!StoragePaths::importLibrary(old, target, "Musica"));
+    }
+
+    void invalidLibraryDoesNotPublishAnyFiles()
+    {
+        QTemporaryDir temp; QVERIFY(temp.isValid());
+        const auto old = temp.filePath("old"), destination = temp.filePath("new");
+        QVERIFY(QDir().mkpath(old));
+        for (const auto &name : {"Musica.library.sqlite", "Musica.queues.json"}) {
+            QFile file(QDir(old).filePath(name)); QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("invalid");
+        }
+        QVERIFY(!StoragePaths::importLibrary(old, destination, "Musica"));
+        QVERIFY(QDir(destination).isEmpty());
+    }
+
     void unicodePathsRetainTagsAndAudio()
     {
         QTemporaryDir temporary; QVERIFY(temporary.isValid());
@@ -71,6 +154,24 @@ private slots:
         const auto restoreDirectory = qScopeGuard([previous] { QDir::setCurrent(previous); });
         QVERIFY(QDir::setCurrent(folder.path()));
         QCOMPARE(ApplicationRequests::defaultServerName(), endpoint);
+    }
+    void nativeWindowsProfilesShareOnlyTheCache()
+    {
+#ifdef Q_OS_WIN
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setApplicationName("Musica");
+        StoragePaths::configureWindows();
+        const auto root = StoragePaths::windowsDirectory(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
+        const auto main = StoragePaths::fileBase(StoragePaths::preferences());
+        QCOMPARE(main, root + "/Musica");
+        QVERIFY(!main.contains("HKEY_CURRENT_USER"));
+        QCOMPARE(StoragePaths::cacheDirectory(), root + "/cache");
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        StoragePaths::selectLibrary(id);
+        QCOMPARE(StoragePaths::fileBase(StoragePaths::preferences()), main + "-" + id);
+        QCOMPARE(StoragePaths::cacheDirectory(), root + "/cache");
+        QCOMPARE(QCoreApplication::applicationName(), QString("Musica"));
+#endif
     }
 };
 

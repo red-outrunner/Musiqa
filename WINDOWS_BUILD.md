@@ -30,6 +30,12 @@ Use matching MSVC Qt and TagLib libraries with the same architecture. Native
 Windows media controls use the Windows SDK's C++/WinRT interfaces. The included
 Windows CI and presets validate MSVC x64.
 
+## Windows storage checks
+
+The app uses [Qt’s per-user local data location](https://doc.qt.io/qt-6/qstandardpaths.html) for the `Musica` directory. Launching from another drive or switching library profiles should leave the thumbnail directory at `%LOCALAPPDATA%\Musica\cache\thumbnails`. Check that `Musica\Musica` and drive-root `HKEY_CURRENT_USER` folders are absent on a fresh installation.
+
+For upgrade testing, use a disposable Windows account with an older library. Close the old executable before launching the upgrade. After choosing **Yes**, check the library, queues, album covers and display settings. The original files must remain intact, and the next launch should use the new database without another prompt. Smoke tests and benchmarks run with isolated settings.
+
 ## Build and package
 
 1. Use an **x64 Native Tools Command Prompt for VS 2022**, or a build environment

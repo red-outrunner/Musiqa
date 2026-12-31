@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "artworkcache.h"
 #include <QCryptographicHash>
 #include <QDir>
@@ -10,7 +11,6 @@
 #include <QQmlEngine>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QDateTime>
 #include <QCoreApplication>
 #include <QtConcurrentRun>
@@ -20,7 +20,7 @@ ArtworkProvider::ArtworkProvider(std::shared_ptr<ArtworkMemory> memory)
     : QQuickImageProvider(Image, ForceAsynchronousImageLoading), m_memory(std::move(memory)) {}
 QString CacheManager::thumbnailDirectory()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/thumbnails";
+    return StoragePaths::cacheDirectory() + "/thumbnails";
 }
 namespace {
 QImage albumPrint(const QString &title, int edge)
@@ -171,7 +171,7 @@ QImage ArtworkProvider::requestImage(const QString &id, QSize *size, const QSize
     return image;
 }
 CacheManager::CacheManager(QObject *parent)
-    : QObject(parent), m_settings(QFileInfo(QSettings().fileName()).absoluteDir().filePath("cache.ini"), QSettings::IniFormat)
+    : QObject(parent), m_settings(QFileInfo(StoragePaths::fileBase(StoragePaths::preferences())).absoluteDir().filePath("cache.ini"), QSettings::IniFormat)
 {
     m_memoryLimit = qBound(0, m_settings.value("memoryMiB", 32).toInt(), 256);
     m_diskLimit = qBound(32, m_settings.value("diskMiB", 128).toInt(), 2048);

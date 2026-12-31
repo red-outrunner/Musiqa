@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(MusicPlayerApp VERSION 1.0.1 LANGUAGES CXX)
+project(MusicPlayerApp VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -82,6 +82,7 @@ foreach(component avformat avcodec avfilter avutil)
     find_library(MUSICA_${upper} NAMES ${component} lib${component}.so.${major} REQUIRED)
     target_link_libraries(musica_library PRIVATE "${MUSICA_${upper}}")
 endforeach()
+target_sources(musica_library PRIVATE storagepaths.cpp storagepaths.h)
 target_sources(musica_library PRIVATE integrateddecoder.cpp integrateddecoder.h backgroundwork.cpp backgroundwork.h)
 target_sources(musica_library PRIVATE playbackworker.cpp playbackworker.h playbackstate.h)
 target_sources(musica_library PRIVATE desktopenvironment.cpp desktopenvironment.h appdiagnostics.cpp appdiagnostics.h windowsmediacontrols.cpp windowsmediacontrols.h)

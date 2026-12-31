@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "listeningtools.h"
 #include "playbackengine.h"
 #include "playbackworker.h"
@@ -73,7 +74,7 @@ void ListeningTools::analyze(const QStringList &urls)
         emit analysisChanged();
     });
     m_analysis.setFuture(QtConcurrent::run(BackgroundWork::pool(), [tracks](QPromise<QVariantMap> &job) {
-        QSettings cache;
+        auto cache = StoragePaths::preferences();
         for (const auto &item : tracks) {
             if (job.isCanceled()) return;
             const QUrl url(item);

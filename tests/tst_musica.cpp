@@ -2943,12 +2943,12 @@ private slots:
             settings.setArtworkColors(false); settings.setSeekSeconds(2); QCOMPARE(settings.seekSeconds(), 5);
             settings.setSeekSeconds(80); QCOMPARE(settings.seekSeconds(), 30); settings.setSeekSeconds(7);
             QVERIFY(!settings.splitArtists()); QCOMPARE(settings.artistSeparators(), QString(",;|"));
-            settings.setSplitArtists(true); settings.setArtistSeparators("|;|unexpected");
-            QCOMPARE(settings.artistSeparators(), QString(";|"));
+            settings.setSplitArtists(true); settings.setArtistSeparators("&|;|&unexpected");
+            QCOMPARE(settings.artistSeparators(), QString(";|&"));
         }
         DisplaySettings restored(config);
         QCOMPARE(restored.theme(), QString("light")); QCOMPARE(restored.seekSeconds(), 7); QVERIFY(!restored.artworkColors());
-        QVERIFY(restored.splitArtists()); QCOMPARE(restored.artistSeparators(), QString(";|"));
+        QVERIFY(restored.splitArtists()); QCOMPARE(restored.artistSeparators(), QString(";|&"));
     }
 
     void artistCreditsAreOptionalAndSharedAcrossArtistPages()
@@ -2984,7 +2984,15 @@ private slots:
         library.songs()->setCollectionKind("artist"); library.songs()->setCollectionId(artistB);
         QCOMPARE(library.songs()->count(), 2);
         QCOMPARE(library.albums()->count(), 1); QCOMPARE(library.albums()->get(0).value("id"), albumId);
+        const auto duetUrl = QUrl::fromLocalFile(fourth).toString();
+        QCOMPARE(library.trackForUrl(duetUrl).value("artistCredits").toList().size(), 1);
+        library.setArtistSeparation(true, ",;|&");
+        const auto duet = library.trackForUrl(duetUrl).value("artistCredits").toList();
+        QCOMPARE(duet.size(), 2);
+        QCOMPARE(duet[0].toMap().value("name").toString(), QString("Artist A"));
+        QCOMPARE(duet[1].toMap().value("name").toString(), QString("Artist D"));
         library.setArtistSeparation(true, ";|");
+        QCOMPARE(library.trackForUrl(duetUrl).value("artistCredits").toList().size(), 1);
         const auto band = library.trackForUrl(QUrl::fromLocalFile(third).toString()).value("artistCredits").toList();
         QCOMPARE(band.size(), 1); QCOMPARE(band[0].toMap().value("name").toString(), QString("AC, DC"));
         library.setArtistSeparation(false, ",;|");
@@ -2997,7 +3005,7 @@ private slots:
         MUSICA_REQUIRE_AUDIO_OUTPUT();
         QSettings settings; settings.clear(); settings.setValue("library/folders", QStringList{}); settings.sync();
         const auto path = m_temp.filePath("artist-links/Shared.wav");
-        QVERIFY(writeWave(path, 30, "Artist A, Artist B; Artist C | Artist D", "Shared album"));
+        QVERIFY(writeWave(path, 30, "Artist A & Artist B; Artist C | Artist D", "Shared album"));
         const auto original = fileBytes(path);
         QQmlApplicationEngine qml; QSignalSpy warnings(&qml, &QQmlApplicationEngine::warnings);
         qml.load(QUrl("qrc:/main.qml")); QVERIFY(!qml.rootObjects().isEmpty());
@@ -3011,7 +3019,10 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(window, "openDisplaySettings"));
         auto *splitBox = findItem(window->contentItem(), "splitArtistsCheckBox"); QVERIFY(splitBox);
         splitBox->forceActiveFocus(); QTest::keyClick(window, Qt::Key_Space);
-        QTRY_VERIFY(display->splitArtists()); QCOMPARE(library->artists()->count(), 4);
+        QTRY_VERIFY(display->splitArtists()); QCOMPARE(library->artists()->count(), 3);
+        auto *ampersandBox = findItem(window->contentItem(), "artistSeparator_ampersand"); QVERIFY(ampersandBox);
+        ampersandBox->forceActiveFocus(); QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(library->artists()->count(), 4);
         QMetaObject::invokeMethod(window->findChild<QObject *>("displaySettingsDialog"), "close");
         click(window, "navSongs"); QTest::qWait(50); click(window, "playAllButton");
         QTRY_COMPARE(player->playbackState(), QMediaPlayer::PlayingState); player->pause();

@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "librarymaintenance.h"
 #include "backgroundwork.h"
 #include "tracklibrary.h"
@@ -377,7 +378,7 @@ bool LibraryMaintenance::createBackup(const QUrl &url, const QVariantMap &extraS
     if (!available()) return false;
     if (!url.isLocalFile() || localPath(url).isEmpty()) { emit error(tr("Choose a local backup file.")); return false; }
     // Prevent replacing a music file or any of the files currently used by the library.
-    const auto path = localPath(url), settings = QFileInfo(m_library->m_settings.fileName()).absoluteFilePath();
+    const auto path = localPath(url), settings = QFileInfo(StoragePaths::fileBase(m_library->m_settings)).absoluteFilePath();
     if (path == settings || path.startsWith(settings + ".") || !m_library->trackForUrl(QUrl::fromLocalFile(path).toString()).isEmpty()) {
         emit error(tr("Choose a separate backup file, outside the current music and settings files.")); return false;
     }

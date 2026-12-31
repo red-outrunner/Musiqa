@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include <QCommandLineParser>
 #include <QDebug>
 #include <QFileInfo>
@@ -50,8 +51,8 @@ int main(int argc, char *argv[])
     parser.addOption(benchmark);
     parser.process(app);
     std::unique_ptr<QTemporaryDir> benchmarkProfile;
-    if (parser.isSet(benchmark)) {
-        // Benchmarking must never read or modify a listener's real settings,
+    if (parser.isSet(benchmark) || parser.isSet(smokeTest)) {
+        // Benchmarking and smoke tests must never read or modify real settings,
         // including on Windows, where XDG_* environment variables are ignored.
         benchmarkProfile = std::make_unique<QTemporaryDir>();
         if (!benchmarkProfile->isValid()) return 1;
@@ -62,6 +63,7 @@ int main(int argc, char *argv[])
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, benchmarkProfile->path());
     }
 
+    if (!benchmarkProfile) StoragePaths::configureWindows();
     const bool preview = parser.isSet(screenshot) || parser.isSet(smokeTest) || parser.isSet(benchmark);
     const auto files = ApplicationRequests::urlsFromArguments(parser.positionalArguments());
     // Preview/test invocations must remain independent of a running player.
@@ -74,7 +76,11 @@ int main(int argc, char *argv[])
     }
 
     // The IPC endpoint remains common to all libraries, including Open With.
-    if (!preview) LibraryStudio::selectStartupProfile();
+    if (!preview) {
+        if (!StoragePaths::offerLegacyImport()) return 1;
+        LibraryStudio::selectStartupProfile();
+        if (app.property("libraryProfile").isValid() && !StoragePaths::offerLegacyImport()) return 1;
+    }
     qmlRegisterType<TrackListModel>("MusicPlayer", 1, 0, "TrackListModel");
     qmlRegisterType<PlaybackEngine>("MusicPlayer", 1, 0, "PlaybackEngine");
     qmlRegisterType<DisplaySettings>("MusicPlayer", 1, 0, "DisplaySettings");

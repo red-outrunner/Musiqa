@@ -1,4 +1,6 @@
+#include "storagepaths.h"
 #include "displaysettings.h"
+#include "albumgrouping.h"
 #include <QQuickItem>
 
 #include <QDir>
@@ -16,7 +18,7 @@ namespace {
 QString displayFile()
 {
     // Keep small view preferences separate from the potentially large library cache.
-    return QFileInfo(QSettings().fileName()).absoluteDir().filePath(QStringLiteral("display.ini"));
+    return QFileInfo(StoragePaths::fileBase(StoragePaths::preferences())).absoluteDir().filePath(QStringLiteral("display.ini"));
 }
 }
 
@@ -62,7 +64,7 @@ void DisplaySettings::initialize()
     m_splitArtists = m_settings.value("library/splitArtists", false).toBool();
     const auto separators = m_settings.value("library/artistSeparators", ",;|").toString();
     m_artistSeparators.clear();
-    for (const auto character : QStringLiteral(",;|"))
+    for (const auto character : AlbumGrouping::supportedArtistSeparators)
         if (separators.contains(character)) m_artistSeparators += character;
     connect(&m_artworkWatcher, &QFutureWatcher<QColor>::finished, this, [this] {
         m_artworkCache.insert(m_readingArtwork.toString(), new QColor(m_artworkWatcher.result()));
@@ -229,7 +231,7 @@ void DisplaySettings::setSplitArtists(bool enabled)
 void DisplaySettings::setArtistSeparators(const QString &separators)
 {
     QString normalized;
-    for (const auto character : QStringLiteral(",;|"))
+    for (const auto character : AlbumGrouping::supportedArtistSeparators)
         if (separators.contains(character)) normalized += character;
     if (normalized == m_artistSeparators) return;
     m_artistSeparators = normalized; m_saveTimer.start(); emit artistSettingsChanged();

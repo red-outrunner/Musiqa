@@ -206,7 +206,12 @@ Dialog {
                 Layout.fillWidth: true
                 spacing: Theme.gap(10)
                 Repeater {
-                    model: [{name: "Comma ,", separator: ",", key: "comma"}, {name: "Semicolon ;", separator: ";", key: "semicolon"}, {name: "Vertical bar |", separator: "|", key: "pipe"}]
+                    model: [
+                        {name: "Comma ,", separator: ",", key: "comma"},
+                        {name: "Semicolon ;", separator: ";", key: "semicolon"},
+                        {name: "Vertical bar |", separator: "|", key: "pipe"},
+                        {name: "Ampersand &", separator: "&", key: "ampersand"}
+                    ]
                     delegate: CheckBox {
                         required property var modelData
                         objectName: "artistSeparator_" + modelData.key

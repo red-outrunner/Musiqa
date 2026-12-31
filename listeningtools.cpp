@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "listeningtools.h"
 #include "playbackengine.h"
 #include "playbackworker.h"
@@ -6,7 +7,7 @@
 #include <cmath>
 
 ListeningTools::ListeningTools(PlaybackEngine *player)
-    : QObject(player), m_player(player), m_tempoAvailable(IntegratedDecoder::hasTempo())
+    : QObject(player), m_player(player), m_settings(StoragePaths::preferences()), m_tempoAvailable(IntegratedDecoder::hasTempo())
 {
     m_skip = m_settings.value("playback/skipSilence", false).toBool();
     m_resume = m_settings.value("playback/resumeLongTracks", true).toBool();

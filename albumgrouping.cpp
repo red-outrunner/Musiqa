@@ -71,7 +71,7 @@ QVariantList AlbumGrouping::artistCredits(const QString &artist, bool split, con
     QStringList names;
     QString current;
     for (const auto character : artist) {
-        if (split && QStringLiteral(",;|").contains(character) && separators.contains(character)) {
+        if (split && supportedArtistSeparators.contains(character) && separators.contains(character)) {
             names.append(current); current.clear();
         } else current += character;
     }

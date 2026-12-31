@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "librarystudio.h"
 #include "tracklibrary.h"
 #include "librarymaintenance.h"
@@ -13,7 +14,7 @@ QString uniqueId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); 
 QString registryPath(const QSettings &settings)
 {
     const auto path = qApp->property("profileRegistry").toString();
-    return path.isEmpty() ? settings.fileName() + ".profiles.ini" : path;
+    return path.isEmpty() ? StoragePaths::fileBase(settings) + ".profiles.ini" : path;
 }
 }
 
@@ -26,7 +27,7 @@ QObject *TrackListModel::studio()
 LibraryStudio::LibraryStudio(TrackListModel *library)
     : QObject(library), m_library(library), m_settings(library->m_settings),
       m_registry(registryPath(m_settings), QSettings::IniFormat),
-      m_local(m_settings.fileName() + ".local.ini", QSettings::IniFormat)
+      m_local(StoragePaths::fileBase(m_settings) + ".local.ini", QSettings::IniFormat)
 {
     connect(static_cast<LibraryMaintenance *>(library->maintenance()), &LibraryMaintenance::restored, this, &LibraryStudio::changed);
 }
@@ -40,15 +41,15 @@ bool LibraryStudio::report(const QString &text, bool success)
 
 void LibraryStudio::selectStartupProfile()
 {
-    const auto path = QSettings().fileName() + ".profiles.ini";
+    const auto path = StoragePaths::fileBase(StoragePaths::preferences()) + ".profiles.ini";
     qApp->setProperty("profileRegistry", path);
     QSettings registry(path, QSettings::IniFormat);
     const auto id = registry.value("active").toString();
     if (QUuid(id).isNull() || !registry.value("names").toMap().contains(id)) return;
     qApp->setProperty("libraryProfile", id);
-    QCoreApplication::setApplicationName("Musica-" + id);
+    StoragePaths::selectLibrary(id);
     QGuiApplication::setApplicationDisplayName("Musica");
-    QSettings settings;
+    auto settings = StoragePaths::preferences();
     if (!settings.contains("library/folders")) settings.setValue("library/folders", QStringList{});
 }
 
@@ -100,7 +101,7 @@ void LibraryStudio::setAutomaticBackup(bool enabled) { m_local.setValue("auto", 
 QString LibraryStudio::lastBackup() const { return m_local.value("last").toString(); }
 QString LibraryStudio::backupFolder() const
 {
-    return m_local.value("folder", QFileInfo(m_settings.fileName()).dir().filePath("Backups/" + (profile().isEmpty() ? "Main" : profile()))).toString();
+    return m_local.value("folder", QFileInfo(StoragePaths::fileBase(m_settings)).dir().filePath("Backups/" + (profile().isEmpty() ? "Main" : profile()))).toString();
 }
 bool LibraryStudio::chooseBackupFolder(const QUrl &url)
 {

@@ -1,4 +1,4 @@
-# Musica 1.0.1
+# Musica 1.1.0
 
 A local music player for your own collection, created by **weo sikho fuzile**. Playback and library browsing work offline. Online artwork lookup is optional.
 
@@ -11,6 +11,12 @@ A local music player for your own collection, created by **weo sikho fuzile**. P
 
 Choose a built package under **Assets**. The automatic “Source code” downloads are for developers. ARM builds are not provided yet.
 
+### Upgrading on Windows
+
+Windows keeps Musica’s library files and shared artwork cache under `%LOCALAPPDATA%\Musica`. Library profiles keep their own databases and queues. Playback preferences remain in your Windows user registry.
+
+An older build could save library files in a folder named `C:\HKEY_CURRENT_USER\Software\Musica`. On first launch, if Musica detects those files for a previous installation, it offers to copy them to your profile. Choose **Yes** if the files are yours. **No** starts with a new database. **Cancel** exits without importing. Check your songs and queues before cleaning up any old files. The disk folder and the Windows registry are separate.
+
 ## Start listening
 
 1. Open Musica and choose **Add a folder** in the sidebar. Select your music folder and let the first scan finish.
@@ -22,6 +28,7 @@ Library scanning is manual. After adding or moving music on disk, use the scan b
 
 ## Everyday controls
 
+- In **Settings → Artist credits**, enable **Show individual artists in shared credits** and choose which separators to use. Select **Ampersand &** to give each artist in `Artist A & Artist B` a separate link. Leave it off to keep band names containing `&` together. This setting leaves the audio tags unchanged.
 - **Queue:** the queue button opens and closes the playing list. Search it, use **×** to remove a song, or clear the search and drag songs to reorder. **Current song** jumps back to the playing track.
 - **Multiple queues** let you switch between up to four collections. Starting a fifth replaces the oldest. Use **×** on a queue tab to remove it after confirmation. With one queue left, **×** closes the panel and keeps the queue.
 - **Most played** and **Least played** sort songs by qualified plays. Folders, albums and playlists use the sum of their songs’ plays. **Rarely played** includes songs with one to four plays, starting with the least played. Unplayed songs appear in **Never played**.

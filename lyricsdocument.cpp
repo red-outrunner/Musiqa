@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "lyricsdocument.h"
 #include "taglibpath.h"
 
@@ -36,7 +37,7 @@ QVariantMap readText(const QUrl &url)
 }
 }
 
-LyricsDocument::LyricsDocument(QObject *parent) : QObject(parent) {}
+LyricsDocument::LyricsDocument(QObject *parent) : QObject(parent), m_settings(StoragePaths::preferences()) {}
 
 QVariantMap LyricsDocument::parseText(const QString &input)
 {

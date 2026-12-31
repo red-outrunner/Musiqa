@@ -1,3 +1,4 @@
+#include "storagepaths.h"
 #include "applicationrequests.h"
 
 #include <QCoreApplication>
@@ -51,7 +52,7 @@ ApplicationRequests::~ApplicationRequests()
 
 QString ApplicationRequests::defaultServerName()
 {
-    const auto settingsFile = QSettings().fileName();
+    const auto settingsFile = StoragePaths::preferences().fileName();
 #ifdef Q_OS_WIN
     // Native QSettings names are registry keys on Windows. Resolving one as
     // a relative filesystem path makes the IPC identity change with the
