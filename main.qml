@@ -28,7 +28,7 @@ ApplicationWindow {
         library.setArtistSeparation(Theme.preferences.splitArtists, Theme.preferences.artistSeparators);
         queueEntries.synchronize(queueItems);
     }
-    title: (currentTrack ? currentTrack.title + " · Musica " : "Musica ") + Qt.application.version
+    title: currentTrack && currentTrack.title ? currentTrack.title + " · Musica" : "Musica"
     color: Theme.background
     font: Theme.controlFont
     palette.window: Theme.surface
